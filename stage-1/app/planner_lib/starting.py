@@ -1,46 +1,27 @@
 """The starting policy of spec §14: the scoring baseline, and the planner's fallback."""
 from __future__ import annotations
 
-from .model import EXPLOITED, OVERDUE, covers, fix_days, packages_of
+from app.domain import FleetSnapshot, Upgrade, exposure_weight
 
 
-def starting_plan(state: dict, day: int, slots: int) -> list[dict]:
-    packages = packages_of(state)
-    spans = {advisory_id: (package, found)
-             for package in packages.values()
-             for advisory_id, _, found in package.advisories}
-    exposures = state.get("exposures") or {}
+def starting_plan(snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
     ranked = []
-    for deployment_id, deployment in state["deployments"].items():
-        if day % 7 not in deployment["windows"]:
+    for deployment in snapshot.deployments.values():
+        if not deployment.in_window(day):
             continue
-        for name, running in deployment["packages"].items():
-            package = packages.get(name)
-            current = package.index.get(running) if package else None
-            if current is None:
-                continue
-            for advisory_id, advisory, _, end in package.held(current):
-                if end >= len(package.versions):
-                    continue
-                exposure = exposures.get((deployment_id, advisory_id))
-                due = exposure["fix_by"] if exposure else day + fix_days(advisory["severity"])
-                flagged = advisory["exploited_day"]
-                weight = (deployment["criticality"] * advisory["severity"]
-                          * (EXPLOITED if flagged is not None and flagged <= day else 1)
-                          * (OVERDUE if day > due else 1))
-                ranked.append((-weight, deployment_id, advisory_id, name, current))
+        for exposure in deployment.exposures.values():
+            advisory = snapshot.advisories[exposure.advisory_id]
+            running = deployment.packages[advisory.package]
+            fix = next((v for v in snapshot.releases.get(advisory.package, ())
+                        if v > running and not advisory.affects(v)), None)
+            if fix is not None:
+                weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
+                ranked.append((-weight, deployment.deployment_id, advisory.advisory_id,
+                               advisory.package, fix))
     ranked.sort()
-    plan, done = [], set()
-    for _, deployment_id, advisory_id, name, current in ranked:
-        if len(plan) >= slots:
+    chosen: dict[tuple[str, str], Upgrade] = {}
+    for _, deployment_id, _, package, version in ranked:
+        if len(chosen) >= slots:
             break
-        if (deployment_id, name) in done:
-            continue
-        package = packages[name]
-        _, found = spans[advisory_id]
-        target = next(i for i in range(current + 1, len(package.versions))
-                      if not covers(found, i))
-        done.add((deployment_id, name))
-        plan.append({"deployment_id": deployment_id, "package": name,
-                     "version": package.versions[target]})
-    return plan
+        chosen.setdefault((deployment_id, package), Upgrade(deployment_id, package, version))
+    return list(chosen.values())

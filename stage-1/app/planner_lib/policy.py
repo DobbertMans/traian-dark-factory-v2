@@ -16,8 +16,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .model import (EXPLOITED, OVERDUE, Package, covers, fix_days, gap, packages_of,
-                    residuals, suffix_best)
+from app.domain import (EXPLOITED_FACTOR as EXPLOITED, OVERDUE_FACTOR as OVERDUE, Advisory,
+                        FleetSnapshot, Upgrade)
+
+from .model import Package, covers, fix_days, gap, packages_of, residuals, suffix_best
 
 ONE = 1_000_000          # fixed-point unit of a probability
 PRIOR = 20               # advisories' worth of belief that a package draws them as it is used
@@ -42,9 +44,8 @@ class Candidate:
         self.value, self.priority = value, priority
         self.closes, self.windows = closes, windows
 
-    def upgrade(self) -> dict:
-        return {"deployment_id": self.deployment, "package": self.package,
-                "version": self.target}
+    def upgrade(self) -> Upgrade:
+        return Upgrade(self.deployment, self.package, self.target)
 
 
 class Forecast:
@@ -55,16 +56,16 @@ class Forecast:
         self.rise = [round(1000 * (1 - math.exp(-k / params.tau))) for k in range(params.horizon)]
         self._curves: dict[str, list[int]] = {}
 
-    def curve(self, advisory_id: str, advisory: dict) -> list[int]:
+    def curve(self, advisory: Advisory) -> list[int]:
         """Prefix sums, in billionths, of the expected exploit factor over the horizon."""
-        found = self._curves.get(advisory_id)
+        found = self._curves.get(advisory.advisory_id)
         if found is None:
-            flagged = advisory["exploited_day"]
+            flagged = advisory.exploited_day
             known = flagged is not None and flagged <= self.day
             q = 0                                   # per mille: will yet be exploited
             if not known:
-                p = advisory["likelihood"] * self.p.exploit_percent // 100
-                age = max(0, self.day - advisory["published_day"])
+                p = advisory.likelihood * self.p.exploit_percent // 100
+                age = max(0, self.day - advisory.published_day)
                 s = round(ONE * math.exp(-age / self.p.tau))
                 q = 1000 * p * s // ((1000 - p) * ONE + p * s) if p < 1000 else 1000
             found, total = [0], 0
@@ -72,32 +73,30 @@ class Forecast:
                 total += (EXPLOITED * ONE if known
                           else ONE + (EXPLOITED - 1) * q * self.rise[k])
                 found.append(total)
-            self._curves[advisory_id] = found
+            self._curves[advisory.advisory_id] = found
         return found
 
-    def factor(self, advisory_id: str, advisory: dict, fix_by: int) -> int:
-        curve = self.curve(advisory_id, advisory)
+    def factor(self, advisory: Advisory, fix_by: int) -> int:
+        curve = self.curve(advisory)
         h = self.p.horizon
         first_late = min(h, max(0, fix_by + 1 - self.day))
         return curve[h] + (OVERDUE - 1) * (curve[h] - curve[first_late])
 
 
-def candidates(state: dict, day: int, params: Params) -> list[Candidate]:
-    packages = packages_of(state)
+def candidates(snapshot: FleetSnapshot, day: int, params: Params) -> list[Candidate]:
+    packages = packages_of(snapshot)
     forecast = Forecast(day, params)
-    exposures = state.get("exposures") or {}
-    weekday = day % 7
 
     # What a version costs a deployment that has no exposure to the advisory yet.
-    general = {aid: a["severity"] * forecast.factor(aid, a, day + fix_days(a["severity"]))
-               for aid, a in state["advisories"].items()}
+    general = {a.advisory_id: a.severity * forecast.factor(a, day + fix_days(a.severity))
+               for a in snapshot.advisories.values()}
 
     runners: dict[str, int] = {}
-    for deployment in state["deployments"].values():
-        for name in deployment["packages"]:
+    for deployment in snapshot.deployments.values():
+        for name in deployment.packages:
             runners[name] = runners.get(name, 0) + 1
     total_runners = sum(runners.values()) or 1
-    scale = (len(state["advisories"]) + PRIOR) * total_runners
+    scale = (len(snapshot.advisories) + PRIOR) * total_runners
     waits = [round(1000 * k ** (params.gap_percent / 100)) for k in range(8)]
 
     tables: dict[str, tuple] = {}
@@ -115,33 +114,30 @@ def candidates(state: dict, day: int, params: Params) -> list[Candidate]:
             table = tables[package.name] = (residual, suffix_best(residual))
         residual, best = table
         held = package.held(current)
-        closable = [h for h in held if h[3] <= newest]
+        closable = [h for h in held if h[2] <= newest]
         target = best[current + 1]
-        if closable and all(covers(h[2], target) for h in closable):
+        if closable and all(covers(h[1], target) for h in closable):
             # The cheapest release closes nothing: take the cheapest one that does.
             target = min((i for i in range(current + 1, newest + 1)
-                          if any(not covers(h[2], i) for h in closable)),
+                          if any(not covers(h[1], i) for h in closable)),
                          key=lambda i: (residual[i], -i))
         closed, kept = [], 0
-        for advisory_id, advisory, spans, _ in held:
+        for advisory, spans, _ in held:
             if covers(spans, target):
-                kept += general[advisory_id]
+                kept += general[advisory.advisory_id]
             else:
-                closed.append((advisory_id, advisory))
+                closed.append(advisory)
         cost = (residual[target] - kept) + params.leftover * residual[target]
         return target, closed, cost, bool(closable)
 
     found: list[Candidate] = []
-    for deployment_id in sorted(state["deployments"]):
-        deployment = state["deployments"][deployment_id]
-        if weekday not in deployment["windows"]:
+    for deployment_id, deployment in snapshot.deployments.items():
+        if not deployment.in_window(day):
             continue
-        wait = waits[gap(deployment["windows"], day)]
-        for name in sorted(deployment["packages"]):
+        wait = waits[gap(deployment.windows, day)]
+        for name, running in deployment.packages.items():
             package = packages.get(name)
-            if package is None:
-                continue
-            current = package.index.get(deployment["packages"][name])
+            current = None if package is None else package.position(running)
             if current is None:
                 continue
             key = (name, current)
@@ -151,15 +147,15 @@ def candidates(state: dict, day: int, params: Params) -> list[Candidate]:
                 continue
             target, closed, cost, closes = moves[key]
             value = -cost
-            for advisory_id, advisory in closed:
-                exposure = exposures.get((deployment_id, advisory_id))
-                due = exposure["fix_by"] if exposure else day + fix_days(advisory["severity"])
-                value += advisory["severity"] * forecast.factor(advisory_id, advisory, due)
-            value *= deployment["criticality"]
+            for advisory in closed:
+                exposure = deployment.exposures.get(advisory.advisory_id)
+                due = exposure.fix_by if exposure else day + fix_days(advisory.severity)
+                value += advisory.severity * forecast.factor(advisory, due)
+            value *= deployment.criticality
             share = len(package.advisories) * total_runners + PRIOR * runners[name]
             priority = value * wait * max(scale // 10, scale - params.spread * share) // scale
             found.append(Candidate(deployment_id, name, package.versions[target], value,
-                                   priority, closes, deployment["windows"]))
+                                   priority, closes, deployment.windows))
     return found
 
 
@@ -171,11 +167,11 @@ def select_best(ordered: list[Candidate], day: int, slots: int) -> list[Candidat
     return [c for c in ordered[:slots] if c.value > 0]
 
 
-def plan(state: dict, day: int, slots: int, params: Params = Params(),
-         select=select_best) -> list[dict]:
+def plan(snapshot: FleetSnapshot, day: int, slots: int, params: Params = Params(),
+         select=select_best) -> list[Upgrade]:
     if slots <= 0:
         return []
-    ordered = by_priority(candidates(state, day, params))
+    ordered = by_priority(candidates(snapshot, day, params))
     chosen = select(ordered, day, slots)
     if len(chosen) < slots:                                   # rule 4
         picked = {(c.deployment, c.package) for c in chosen}

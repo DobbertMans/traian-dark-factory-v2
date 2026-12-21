@@ -54,7 +54,7 @@ INDEX = Params(leftover=0, spread=0)
 
 def family(params: Params = Params(), select=None):
     extra = {"select": select} if select else {}
-    return lambda state, day, slots: plan(state, day, slots, params, **extra)
+    return lambda snapshot, day, slots: plan(snapshot, day, slots, params, **extra)
 
 
 FAMILIES = {

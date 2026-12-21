@@ -20,6 +20,8 @@ sys.path.insert(0, str(HARNESS))
 sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import world_1  # noqa: E402
+from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Range,  # noqa: E402
+                        format_version, optional_version, parse_version)
 
 
 class _NoService:
@@ -33,29 +35,42 @@ class BenchWorld(world_1.World):
         self.planner = planner
         self.plan_seconds: list[float] = []
 
-    def state(self) -> dict:
-        deployments = {d: {"criticality": row["criticality"], "windows": row["windows"],
-                           "packages": dict(self.reported[d] or {})}
-                       for d, row in self.deployments.items()}
-        advisories = {a: {"package": v["package"], "ranges": v["ranges"],
-                          "severity": v["severity"], "likelihood": v["likelihood"],
-                          "published_day": v["day"], "exploited_day": v["exploited_day"]}
-                      for a, v in self.advisories.items()}
-        exposures = {(d, a): {"opened_day": e["opened_day"],
-                              "fix_by": world_1.fix_by(e["opened_day"],
-                                                       self.advisories[a]["severity"])}
-                     for d, held in self.open.items() for a, e in held.items()}
-        return {"deployments": deployments, "releases": self.releases,
-                "advisories": advisories, "exposures": exposures}
+    def snapshot(self) -> FleetSnapshot:
+        """What the service would hand `plan_day` after being told what this world told it."""
+        deployments = {}
+        for deployment_id, row in self.deployments.items():
+            exposures = {
+                a: Exposure(deployment_id, a, e["opened_day"],
+                            world_1.fix_by(e["opened_day"], self.advisories[a]["severity"]))
+                for a, e in self.open[deployment_id].items()}
+            packages = {name: parse_version(v)
+                        for name, v in (self.reported[deployment_id] or {}).items()}
+            deployments[deployment_id] = Deployment(
+                deployment_id, row["team_id"], row["criticality"], tuple(row["windows"]),
+                packages, self.scanned[deployment_id], exposures)
+        advisories, by_package = {}, {}
+        for advisory_id, row in self.advisories.items():
+            ranges = tuple(Range(optional_version(r["introduced"]), optional_version(r["fixed"]))
+                           for r in row["ranges"])
+            advisory = Advisory(advisory_id, row["package"], ranges, row["severity"],
+                                row["likelihood"], row["day"], row["exploited_day"])
+            advisories[advisory_id] = advisory
+            by_package.setdefault(row["package"], {})[advisory_id] = advisory
+        releases = {name: sorted(parse_version(v) for v in found)
+                    for name, found in self.releases.items()}
+        return FleetSnapshot(self.accepted, deployments, advisories, by_package, releases,
+                             {}, {})
 
     def send(self, path: str, token: str, body: dict, *expected: int) -> dict:
         self.accepted = max(self.accepted, body["day"])
         if path != "/plans":
             return {}
-        state = self.state()
+        snapshot = self.snapshot()
         started = time.perf_counter()
-        upgrades = self.planner(state, body["day"], body["slots"])
+        chosen = self.planner(snapshot, body["day"], body["slots"])
         self.plan_seconds.append(time.perf_counter() - started)
+        upgrades = [{"deployment_id": u.deployment_id, "package": u.package,
+                     "version": format_version(u.version)} for u in chosen]
         return {"plan": {**body, "upgrades": upgrades}}
 
     def compare(self) -> None:

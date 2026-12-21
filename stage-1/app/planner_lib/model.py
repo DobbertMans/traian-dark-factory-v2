@@ -1,72 +1,61 @@
-"""Shared model of a plan request: candidate upgrades and what each one changes.
-
-Every pass here is a single bounded loop over the snapshot, so the work is bounded by the data
-volume of spec §2 and the result is the same on any CPU.
-
-State contract (read-only):
-  deployments {id: {criticality, windows, packages {package: version}}}
-  releases    {package: collection of version strings}
-  advisories  {id: {package, ranges, severity, likelihood, published_day, exploited_day}}
-  exposures   {(deployment_id, advisory_id): {fix_by, ...}}   (open ones)
-"""
+"""What each release of a package is exposed to, built once per plan from the snapshot."""
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections.abc import Sequence
 
-EXPLOITED = 10                                   # spec §11
-OVERDUE = 5                                      # spec §11
-BANDS = ((90, 7), (70, 30), (40, 90), (0, 180))  # spec §9
-
-
-def vkey(text: str) -> tuple[int, int, int]:
-    major, minor, patch = text.split(".")
-    return int(major), int(minor), int(patch)
+from app.domain import FIX_DAYS, Advisory, FleetSnapshot, Version
 
 
 def fix_days(severity: int) -> int:
-    return next(days for floor, days in BANDS if severity >= floor)
+    return next(days for floor, days in FIX_DAYS if severity >= floor)
 
 
 class Package:
     """One package: its releases oldest first, and for each advisory the release indices it
     covers, as merged half-open intervals."""
 
-    __slots__ = ("name", "versions", "index", "advisories", "_held")
+    __slots__ = ("name", "versions", "advisories", "_held")
 
-    def __init__(self, name: str, releases):
-        ordered = sorted((vkey(v), v) for v in releases)
+    def __init__(self, name: str, versions: Sequence[Version]):
         self.name = name
-        self.versions = [v for _, v in ordered]
-        self.index = {v: i for i, v in enumerate(self.versions)}
-        self.advisories: list[tuple[str, dict, list]] = []
+        self.versions = versions                                  # ascending
+        self.advisories: list[tuple[Advisory, list]] = []
         self._held: dict[int, list] = {}
 
-    def add(self, advisory_id: str, advisory: dict, keys: list) -> None:
+    def add(self, advisory: Advisory) -> None:
+        versions = self.versions
         spans = []
-        for r in advisory["ranges"]:
-            lo = 0 if r["introduced"] is None else bisect_left(keys, vkey(r["introduced"]))
-            hi = len(keys) if r["fixed"] is None else bisect_left(keys, vkey(r["fixed"]))
+        for r in advisory.ranges:
+            lo = 0 if r.introduced is None else bisect_left(versions, r.introduced)
+            hi = len(versions) if r.fixed is None else bisect_left(versions, r.fixed)
             if lo < hi:
                 spans.append((lo, hi))
+        if not spans:
+            return
         spans.sort()
-        merged: list[tuple[int, int]] = []
-        for lo, hi in spans:
-            if merged and lo <= merged[-1][1]:
+        merged = [spans[0]]
+        for lo, hi in spans[1:]:
+            if lo <= merged[-1][1]:
                 merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
             else:
                 merged.append((lo, hi))
-        self.advisories.append((advisory_id, advisory, merged))
+        self.advisories.append((advisory, merged))
 
-    def held(self, current: int) -> list[tuple[str, dict, list, int]]:
-        """(advisory id, advisory, spans, end of the span holding `current`) of the advisories
-        that cover release `current`."""
+    def position(self, version: Version) -> int | None:
+        i = bisect_left(self.versions, version)
+        return i if i < len(self.versions) and self.versions[i] == version else None
+
+    def held(self, current: int) -> list[tuple[Advisory, list, int]]:
+        """(advisory, spans, end of the span holding `current`) of the advisories that cover
+        release `current`."""
         found = self._held.get(current)
         if found is None:
             found = []
-            for advisory_id, advisory, spans in self.advisories:
+            for advisory, spans in self.advisories:
                 for lo, hi in spans:
                     if lo <= current < hi:
-                        found.append((advisory_id, advisory, spans, hi))
+                        found.append((advisory, spans, hi))
                         break
             self._held[current] = found
         return found
@@ -76,22 +65,20 @@ def covers(spans: list, i: int) -> bool:
     return any(lo <= i < hi for lo, hi in spans)
 
 
-def packages_of(state: dict) -> dict[str, Package]:
-    packages = {name: Package(name, releases) for name, releases in state["releases"].items()}
-    keys = {name: [vkey(v) for v in p.versions] for name, p in packages.items()}
-    for advisory_id in sorted(state["advisories"]):
-        advisory = state["advisories"][advisory_id]
-        name = advisory["package"]
-        if name in packages:
-            packages[name].add(advisory_id, advisory, keys[name])
+def packages_of(snapshot: FleetSnapshot) -> dict[str, Package]:
+    packages = {}
+    for name, versions in snapshot.releases.items():
+        package = packages[name] = Package(name, versions)
+        for advisory in snapshot.advisories_by_package.get(name, {}).values():
+            package.add(advisory)
     return packages
 
 
 def residuals(package: Package, weights: dict[str, int]) -> list[int]:
     """For each release, the total weight of the advisories that cover it."""
     diff = [0] * (len(package.versions) + 1)
-    for advisory_id, _, spans in package.advisories:
-        w = weights[advisory_id]
+    for advisory, spans in package.advisories:
+        w = weights[advisory.advisory_id]
         for lo, hi in spans:
             diff[lo] += w
             diff[hi] -= w
