@@ -15,11 +15,13 @@ import time
 
 import sim
 from app.planner_lib.policy import Params, plan
+from app.planner_lib.starting import starting_plan
 
 TUNING = list(range(100, 110))
 HELD = list(range(5000, 5020))
 
-CANDIDATES: dict[str, Params] = {
+CANDIDATES: dict[str, Params | None] = {
+    "start": None,           # spec §14, the scoring baseline
     "myopic": Params(horizon=1, alpha=0.0, exploit=0.0),
     "index": Params(),
     "index_prevent": Params(prevent=10.0),
@@ -31,6 +33,8 @@ CANDIDATES: dict[str, Params] = {
 def planner_of(name_or_params):
     params = (CANDIDATES[name_or_params] if isinstance(name_or_params, str)
               else name_or_params)
+    if params is None:
+        return starting_plan
     return lambda state, day, slots: plan(state, day, slots, params)
 
 
@@ -74,7 +78,7 @@ def main():
     parser.add_argument("mode", choices=["screen", "held"])
     parser.add_argument("names", nargs="*")
     parser.add_argument("--seeds", type=int, default=0, help="limit the number of seeds")
-    parser.add_argument("--reference", default="myopic")
+    parser.add_argument("--reference", default="start")
     parser.add_argument("--out")
     args = parser.parse_args()
     names = args.names or list(CANDIDATES)
