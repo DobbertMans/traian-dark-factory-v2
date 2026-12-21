@@ -1,0 +1,72 @@
+{
+  "stage": "stage-2",
+  "track": "exposure",
+  "reviewed_commit": "80909c40da8b07e1e3c8e5864164b15662420d5a",
+  "decision": "ACCEPT",
+  "checks_run": [
+    {
+      "name": "official_isolated_harness",
+      "command": "python3 mandates/tools/check_stage.py --harness-dir /home/factory/starfield-buildathon-2026 --python /home/factory/starfield-buildathon-2026/.venv/bin/python --track exposure --repo /tmp/stage2_integrated_repo --stage 2 --mode isolated --out /tmp/stage2_isolated_out",
+      "exit_code": 0,
+      "summary": "stage 1: pass (8/8 passed, 0 failed, 0 errors, 0 leaks, 0 fabrications); stage 2: pass (12/12 passed, 0 failed, 0 errors, 0 leaks, 0 fabrications; live upgrade transfer from stage-1 passed); stage 3: fail (log redacted); highest contiguous stage: 2; claimed stage: 2 on the shipped checks; overshoot: null"
+    },
+    {
+      "name": "blackbox_suite_with_stage1_transfer_and_sigkill_restart",
+      "command": "/home/factory/starfield-buildathon-2026/.venv/bin/python stage-2/tests_blackbox/run_blackbox.py --base-url http://127.0.0.1:18092 --stage1-url http://127.0.0.1:18091 --restart-cmd \"docker kill s2-verify && docker start s2-verify\" -v",
+      "exit_code": 0,
+      "summary": "Ran 23 tests in 9.994s — OK (0 failed, 0 skipped; covers Stage 1 regressions, all 4 ecosystems and version comparators/equivalence/text preservation, POST /yanks, POST /freezes, shared-slot plans, §12 idempotency on all 9 mutating endpoints, live Stage-1->Stage-2 export/import transfer, concurrency, SIGKILL restart persistence, and Playwright /dashboard browser checks)"
+    },
+    {
+      "name": "populated_multi_ecosystem_parallel_probe",
+      "command": "python3 mandates/tools/crash_parallel_probe.py parallel --setup-cmd \"python3 stage-2/tests_blackbox/seed_populated.py --base-url http://127.0.0.1:18092\" --url http://127.0.0.1:18092/summary --extra-url \"http://127.0.0.1:18092/exposures?limit=100\" --extra-url \"http://127.0.0.1:18092/exposures?ecosystem=wren&limit=100\" --extra-url \"http://127.0.0.1:18092/exposures?ecosystem=heron&limit=100\" --extra-url \"http://127.0.0.1:18092/exposures?ecosystem=crane&limit=100\" --extra-url \"http://127.0.0.1:18092/exposures?ecosystem=plain&limit=100\" --extra-url http://127.0.0.1:18092/deployments/d-000 --header \"Authorization: Bearer tok-ops\" --requests 200 --concurrency 50 --timeout 2.0 --max-ms 1000 --p99-ms 1000",
+      "exit_code": 0,
+      "summary": "200/200 HTTP 200 on 1,800-exposure multi-ecosystem fleet, error_count=0, elapsed=0.258s, p50=27.72ms, p95=43.78ms, p99=51.41ms, max=53.53ms (<= 1000ms limit)"
+    },
+    {
+      "name": "concurrent_writes_and_idempotency_probe",
+      "command": "16-thread concurrent POST /freezes (4 duplicate Idempotency-Key pairs) + 4 concurrent same-day POST /plans on populated s2-verify",
+      "exit_code": 0,
+      "summary": "CONCURRENT_WRITES_OK: 8x 201 on /freezes with identical response bodies per duplicate Idempotency-Key pair; 4 concurrent same-day /plans returned [201, 409, 409, 409] (already_planned) with zero 500s"
+    },
+    {
+      "name": "populated_sigkill_restart_probe",
+      "command": "python3 mandates/tools/crash_parallel_probe.py restart --health-url http://127.0.0.1:18092/health --state-url \"http://127.0.0.1:18092/exposures?limit=500\" --header \"Authorization: Bearer tok-ops\" --restart-cmd \"docker kill s2-verify && docker start s2-verify\" --wait-timeout 60",
+      "exit_code": 0,
+      "summary": "ok=true, state_preserved=true, recovery_ms=1394.85"
+    },
+    {
+      "name": "offline_network_none_smoke",
+      "command": "docker run --rm -i --network none stage2-integrated:80909c40 (python -m app.main; GET /health, GET /dashboard, GET /ui/static/js/main.js)",
+      "exit_code": 0,
+      "summary": "OFFLINE_HEALTH: 200 OFFLINE_DASHBOARD: 200 OFFLINE_ASSET: 200 (text/html with dashboard-token)"
+    },
+    {
+      "name": "benchmark_and_hygiene_verification",
+      "command": "git diff --stat stage-1-final..80909c40da8b07e1e3c8e5864164b15662420d5a -- stage-1/ && git diff --stat 95748a1a799d6ec7cbfd878d25dfc4d9da1f3d90..80909c40da8b07e1e3c8e5864164b15662420d5a -- stage-2/app/ && git ls-tree -r origin/main stage-2/",
+      "exit_code": 0,
+      "summary": "stage-1/ byte-identical to stage-1-final; zero stage-2/app/ diff since bench results.json measured_at_commit 95748a1a (held-out seeds 5000-5019 mean 64.98, worst 41.19, plan p99 42.3ms, 0 violations vs 0.00 Stage 2 starting policy; max-volume 87,524-exposure stress max 114.4ms, 0 violations); RUN.md matches stage-2/ and -e PORT=8080; zero symlinks, nested .git, DB files, or credentials"
+    }
+  ],
+  "ui_check": {
+    "status": "PASS",
+    "tool": "Playwright Chromium (stage-2/tests_ui/verify_ui.py + independent /dashboard spec audit)",
+    "viewports_tested": [
+      "375x812 (mobile, light & dark)",
+      "768x1024 (tablet, light & dark)",
+      "1440x900 (desktop, light & dark)"
+    ],
+    "console_errors": 0,
+    "page_errors": 0,
+    "failed_requests": 0,
+    "external_requests": 0,
+    "horizontal_overflow_px": 0,
+    "screenshots_verified": 114,
+    "summary": "All 6 viewport/theme combinations in verify_ui.py passed (114 screenshots). Independent Playwright /dashboard audit at 375x812 and 1440x900 on 1,800-exposure multi-ecosystem fleet verified pre-open hiding (0 API calls, 0 rows, 0 summary metrics), bad-token error state (dashboard-error visible), valid token plain-integer summary metrics (summary-risk=1460880, summary-open-exposures=1800, summary-overdue=240, summary-exploited-open=360, summary-day=15), 50-row cap, exposures-ecosystem filtering, dashboard-refresh, offline --network none serving, and 0 console/page/network/overflow issues."
+  },
+  "issues": [],
+  "notes": [
+    "All 4 Stage 2 seat branches (builder-core @ a324472f, builder-ui @ da716296, tester @ d3e12e45, optimizer @ a32b9d4f) passed Phase 1 branch review and were integrated via --no-ff into main @ 80909c40da8b07e1e3c8e5864164b15662420d5a.",
+    "Stage 2 planner achieves 64.98 mean / 41.19 worst score on held-out seeds 5000-5019 (vs 0.00 Stage 2 starting policy, 60.53 unshared, 62.19 myopic) with 0 violations, deterministic single-pass latency (p99 42.3ms; max-volume 87,524-exposure stress <= 114.4ms), and identical losses across 5 live HTTP quarters.",
+    "Non-blocking polish note recorded during Phase 1 optimizer review: in stage-2/app/planner_lib/policy.py:move(), guarding the candidate list before min() prevents a theoretical empty-min ValueError on disjoint multi-range advisories with yanked gaps (planner.py already safely catches and falls back to starting_plan with zero violation risk)."
+  ]
+}
