@@ -2,13 +2,13 @@
 
 - **Stage:** Stage 1 (Track: `exposure`)
 - **Branch:** `seat/reviewer`
-- **Base `main` commit:** `a5a8912fb812a2e284946e589dd01cae7e3e1fa9`
-- **State:** Independent Stage 1 requirements extracted and handed off to `@lead`
+- **Base `main` commit:** `be537093e7e1adde7c29f25ecc52ed30eb6e4c93`
+- **State:** Phase 1 branch reviews in progress — `seat/tester` and `seat/builder-core` accepted (`BRANCH_ACCEPT`)
 - **Done:**
-  - Synced `seat/reviewer` from `origin/main` (`a5a8912fb812a2e284946e589dd01cae7e3e1fa9`)
-  - Extracted complete independent Stage 1 requirements (§§1–14, 33 clauses) into `stages/stage-1/requirements_reviewer.json`
-  - Verified JSON syntax and structure
+  - Submitted independent Stage 1 requirements (`stages/stage-1/requirements_reviewer.json`, 33 clauses) — merged into `stages/stage-1/requirements.json`
+  - Reviewed `seat/tester @ d0be26f69edd6979ef355d5bab2ef08f443922ac` -> `BRANCH_ACCEPT` (17 black-box tests audited against §§1–14, `py_compile`, `--help`, discovery PASS)
+  - Reviewed `seat/builder-core @ 0294de0fe096ece79d45ecdf4925f789274c0936` -> `BRANCH_ACCEPT` (code/spec/concurrency/persistence review, `docker build` PASS, `pytest tests` 163 passed, container `-e PORT=18081` `/health` 200 PASS)
 - **In progress:**
-  - Waiting for `@lead` to merge `requirements_tester.json` + `requirements_reviewer.json` into `stages/stage-1/requirements.json` and for seat branch review handoffs (`seat/builder-core`, `seat/builder-ui`, `seat/optimizer`, `seat/tester`)
+  - Waiting for `@lead` to merge `seat/builder-core` and `seat/tester` into `main`, and for `seat/optimizer` and `seat/builder-ui` branch review handoffs
 - **Next step:**
-  - Merge `origin/main` (`--no-ff`) once `stages/stage-1/requirements.json` lands, then execute Phase 1 branch reviews as seats hand off review-ready commits
+  - Perform Phase 1 reviews on `seat/optimizer` and `seat/builder-ui`, then run Phase 2 integrated verification (`check_stage.py --mode isolated`, `tests_blackbox`, populated `crash_parallel_probe.py`, Playwright UI check at 375x812 & 1440x900) on integrated `main`
