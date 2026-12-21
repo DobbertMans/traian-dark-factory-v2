@@ -125,12 +125,12 @@ def options(snapshot: FleetSnapshot, day: int, params: Params) -> dict[tuple, Op
             share = len(package.advisories) * total_runners + PRIOR * runners[key]
             damp = max(scale // 10, scale - params.spread * share)
             _package_options(package, open_today[key], day, params, forecast, general,
-                             waits, damp, found)
+                             waits, damp, scale, found)
     return found
 
 
 def _package_options(package: Package, deployments: list, day: int, params: Params,
-                     forecast: Forecast, general: dict, waits: dict, damp: int,
+                     forecast: Forecast, general: dict, waits: dict, damp: int, scale: int,
                      found: dict) -> None:
     n = len(package.versions)
     diff = [0] * (n + 1)

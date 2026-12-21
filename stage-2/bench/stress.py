@@ -18,7 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Freeze,  # noqa: E402
                         PackageId, Range)
-from app.planner import plan_day  # noqa: E402
+from app.planner_lib.policy import plan as plan_day  # noqa: E402  (no fallback: errors show)
 from app.versions import ECOSYSTEMS, parse_version  # noqa: E402
 
 DAY = 179
