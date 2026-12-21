@@ -41,8 +41,14 @@ class Api:
         response = self.http.post("/_test/reset", json=RESET if body is None else body)
         assert response.status_code == 204, response.text
 
-    def release(self, package, version, day=0, **ecosystem):
+    def release(self, package, version, day=0, requires=None, **ecosystem):
+        """``requires`` maps package names to (introduced, fixed)."""
         body = {**ecosystem, "package": package, "version": version, "day": day}
+        if requires:
+            body["requires"] = [
+                {"package": name, "range": {"introduced": introduced, "fixed": fixed}}
+                for name, (introduced, fixed) in requires.items()
+            ]
         response = self.post("feed", "/releases", body)
         assert response.status_code == 201, response.text
 
@@ -80,8 +86,15 @@ class Api:
         assert response.status_code == 200, response.text
         return response.json()["exposures"]
 
-    def summary(self):
-        return self.get("ops", "/summary").json()
+    def summary(self, **params):
+        response = self.get("ops", "/summary", **params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def deployment(self, deployment_id, **params):
+        response = self.get("ops", f"/deployments/{deployment_id}", **params)
+        assert response.status_code == 200, response.text
+        return response.json()["deployment"]
 
 
 def assert_error(response, status, code):

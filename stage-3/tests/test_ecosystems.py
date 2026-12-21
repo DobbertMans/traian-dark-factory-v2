@@ -21,7 +21,7 @@ def test_same_name_in_two_ecosystems_is_two_packages(api):
 
 def test_versions_are_kept_as_written_and_matched_as_versions(api):
     response = api.post("feed", "/releases", {**HERON, "version": "2.0", "day": 0})
-    assert response.json() == {"release": {**HERON, "version": "2.0", "day": 0}}
+    assert response.json() == {"release": {**HERON, "version": "2.0", "day": 0, "requires": []}}
     for same in ("2.0", "2", "2.0.0", "0!2"):
         response = api.post("feed", "/releases", {**HERON, "version": same, "day": 0})
         assert_error(response, 409, "already_released")
