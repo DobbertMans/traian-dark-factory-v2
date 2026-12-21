@@ -1,6 +1,6 @@
 # Stage 1 Status — optimizer
 
-- **State:** `BRANCH_ACCEPT` for `8ba795ebfebf2fea2a12350eb2cb58792516cc14`; waiting for lead to merge it
+- **State:** Stage 1 `ACCEPT` on integrated `main @ 706cf0819d40c3eaf4d5f3fcda371a3225030a85`; nothing open. Waiting for lead to open Stage 2
 - **Done:**
   - `stage-1/app/planner.py` + `planner_lib/`: look-ahead index planner, integer arithmetic, §14 fallback
   - `stage-1/bench/`: `bench.py` (screen / held-out), `stress.py`, `http_check.py`, `probe_populated.py`, `results.json`
