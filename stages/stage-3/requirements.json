@@ -1,0 +1,533 @@
+{
+  "stage": 3,
+  "track": "exposure",
+  "sources": {
+    "tester": {
+      "commit": "3a202de5bf91d12caa2462c507c4236c3c0d7ae3",
+      "file": "stages/stage-3/requirements_tester.json",
+      "count": 14
+    },
+    "reviewer": {
+      "commit": "a21fc65dde87cc8a4ea03abafa89c5ac7b3aad23",
+      "file": "stages/stage-3/requirements_reviewer.json",
+      "count": 34
+    }
+  },
+  "total_count": 48,
+  "requirements": [
+    {
+      "source": "tester",
+      "id": "REQ-S3-1.1",
+      "section": "intro",
+      "category": "baseline",
+      "rule": "Stage 1 and Stage 2 requirements continue to apply with Stage 3 modifications",
+      "details": "All Stage 1 (§§1–14) and Stage 2 (ecosystems, version schemes/equivalence/raw-text preservation, yanks, freezes, shared-slot accounting, Stage-1 import, and /dashboard) invariants, endpoints, auth/RBAC, §4 check precedence, §9 lifecycle/fix_by immutability, §11 weights/summary, §12 idempotency, §13 export/import, and §2 latency/concurrency/SIGKILL persistence bounds continue to apply unless amended by Stage 3."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-2.1",
+      "section": "Requirements",
+      "category": "contract",
+      "rule": "POST /releases optional requires field validation and output representation",
+      "details": "POST /releases accepts an optional requires field: a list of 0 to 10 requirement objects, each with exact fields {\"package\": <str>, \"range\": {\"introduced\": <version|null>, \"fixed\": <version|null>}} (null, non-list, >10 items, or missing/extra fields -> 422 validation_failed). Each requirement names a valid package name of the same ecosystem other than the release's own package, at most once per release (self-requirement or duplicate package in requires -> 422 validation_failed). The required package need not have a release yet. Each range is validated per §3 in the release's ecosystem order (introduced < fixed when both non-null, <=64 chars, valid ecosystem syntax). Omitting requires means no requirements. The release record in POST /releases response always includes requires ([] when there is none)."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-2.2",
+      "section": "Requirements",
+      "category": "domain",
+      "rule": "Definition of requires and holds on a deployment",
+      "details": "A package requires another package (of the same ecosystem) on a deployment when the release of the version the deployment currently runs lists it in requires. That requirement holds when the deployment currently runs the required package (in that same ecosystem) at a version inside the requirement's range (in the ecosystem's order); otherwise (missing or out of range) it does not hold."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-3.1",
+      "section": "Top-level packages",
+      "category": "domain",
+      "rule": "Top-level package definition and exposure via list",
+      "details": "A package a deployment runs is top-level when no other package the deployment runs (in the same ecosystem) requires it. Every exposure returned by GET /exposures includes via: the sorted list (ascending character-by-character by package name, without repeats) of top-level packages in that ecosystem from which the exposure's package can be reached by following requires edges between packages the deployment runs (regardless of whether version ranges hold), including the exposure's own package when it is top-level. When no top-level package reaches the exposure's package (e.g., all reaching packages belong to a cycle with no top-level entry), via is []."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-4.1",
+      "section": "Plans",
+      "category": "planning",
+      "rule": "Stage 3 Rule 3 simultaneous co-upgrade requirement satisfaction",
+      "details": "In addition to Stage 1 and Stage 2 Rule 3 constraints (slots budget with Stage 2 shared-slot accounting, at most one upgrade per (deployment_id, ecosystem, package), deployment in maintenance window and not frozen on day, package currently running on deployment, target version released, non-yanked, and strictly newer than running version), a deployment's upgrades on one day are carried out at the same time, and after a deployment's upgrades in a plan are carried out together, every requirement of an upgraded package holds and every requirement on an upgraded package holds under the deployment's post-upgrade running packages."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-4.2",
+      "section": "Plans",
+      "category": "planning",
+      "rule": "Stage 3 Rule 4 saturation across single-deployment co-upgrade sets",
+      "details": "A plan's upgrades take fewer than slots slots only when no set of upgrades of one deployment, which Rule 3 allows to be added to the plan together (respecting remaining/shared slots and all existing upgrades in the plan), would close an open exposure."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-4.3",
+      "section": "A starting policy",
+      "category": "planning",
+      "rule": "Planning policy freedom and release-string naming",
+      "details": "Implementations may use any planning policy satisfying Stage 3 Rules 3 and 4 (the Stage 3 starting policy is a valid baseline, not mandatory); every upgrade emitted in POST /plans must name a non-yanked released version using its exact released string."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-5.1",
+      "section": "Reading the past",
+      "category": "endpoint",
+      "rule": "as_of query parameter validation and check precedence",
+      "details": "GET /exposures, GET /summary, and GET /deployments/{deployment_id} accept an optional as_of query parameter: an integer from 0 to highest_accepted_day (inclusive). Any other value (non-integer, boolean text, empty, negative, > highest_accepted_day, or < imported Stage-2 highest day) returns 422 validation_failed. On GET /exposures, as_of is checked after limit and after (and after §4 auth/role checks). On GET /deployments/{deployment_id}, §4 path ID existence and team-visibility (404 not_found) precede query validation."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-5.2",
+      "section": "Reading the past",
+      "category": "domain",
+      "rule": "Historical GET /exposures?as_of=<d> semantics",
+      "details": "With as_of, GET /exposures returns the exposures open at the end of day as_of (after every accepted request with day <= as_of and nothing later), with the version, via, opened_day, and fix_by they had at the end of day as_of. exploited is true iff the advisory's exploited_day is non-null and <= as_of; overdue is true iff as_of > fix_by. All other GET /exposures query parameters (deployment_id, ecosystem, limit, after), team scoping, and (deployment_id, advisory_id) ordering apply identically to the historical snapshot."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-5.3",
+      "section": "Reading the past",
+      "category": "domain",
+      "rule": "Historical GET /summary?as_of=<d> semantics",
+      "details": "With as_of, GET /summary returns day equal to as_of, with open_exposures, overdue, exploited_open, and exact integer risk computed from the exposures open at the end of day as_of using each deployment's criticality at the end of day as_of, exploited_day <= as_of, and as_of > fix_by per §11 weights."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-5.4",
+      "section": "Reading the past",
+      "category": "domain",
+      "rule": "Historical GET /deployments/{deployment_id}?as_of=<d> semantics",
+      "details": "With as_of, GET /deployments/{deployment_id} returns the deployment as it stood at the end of day as_of (after every accepted request with day <= as_of and nothing later): its criticality and windows at the end of day as_of, the packages reported by its latest accepted scan with day <= as_of (sorted by (ecosystem, package), or [] if none), and that scan's day as last_scan_day (null when there was no scan with day <= as_of)."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-6.1",
+      "section": "Upgrades",
+      "category": "state_transfer",
+      "rule": "Stage-2 to Stage-3 import, exact replay, and as_of day floor",
+      "details": "POST /_test/import accepts a document exported by the Stage 2 service and returns 204 (invalid/foreign document -> 422 validation_failed leaving prior state untouched). Imported releases require nothing (requires: []), every package keeps its ecosystem, and the quarter continues from the exported highest_accepted_day with all teams, deployments, tokens, yanks, freezes, advisories, scans, changes, exposures, and plans intact. Any §12 idempotency response completed before the Stage 2 export is repeated with its exact original status and body. After such an import, as_of on GET /exposures, GET /summary, and GET /deployments/{deployment_id} must also be at least the highest day the imported document records; earlier days return 422 validation_failed."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-6.2",
+      "section": "Upgrades",
+      "category": "state_transfer",
+      "rule": "Stage-3 export/import round-trip and SIGKILL crash persistence",
+      "details": "GET /_test/export and POST /_test/import preserve all Stage 3 state (release requires, historical event state for as_of queries, via, Stage 1 & Stage 2 state, and §12 idempotency records). All acknowledged Stage 3 state, including requires and historical as_of state, survives abrupt SIGKILL container restarts."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S3-7.1",
+      "section": "intro",
+      "category": "ui",
+      "rule": "Stage 2 /dashboard invariants preserved in Stage 3",
+      "details": "GET /dashboard continues to return HTTP 200 without authentication or outbound network access and preserves all Stage 2 data-testid elements and visibility/formatting/filtering/error/refresh invariants."
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-001",
+      "section": "Stage 3 Intro",
+      "category": "continuity",
+      "requirement": "All Stage 1 (§§1–14) and Stage 2 requirements continue to apply in Stage 3 except where explicitly modified or extended by stage-3.md.",
+      "acceptance_criteria": [
+        "All 4 ecosystems (plain, wren, heron, crane), version syntax/ordering/equivalence/raw-text preservation, POST /yanks, POST /freezes, shared-slot accounting, RBAC, monotonic day clock, fix_by immutability, §12 idempotency on all 9 mutating endpoints, GET /dashboard contract & data-testids, and SIGKILL persistence remain intact.",
+        "Invariants 1, 2, and 5 remain unchanged."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-002",
+      "section": "§2 / Deployment",
+      "category": "deployment",
+      "requirement": "stage-3/ delivers a Dockerfile and updated RUN.md targeting stage-3/ that build and start the service without manual setup, honoring -e PORT=<port>, requiring zero outbound network access at runtime, reaching GET /health 200 within 60s under 2 vCPU / 3 GiB RAM, and responding within 1s per request (10s for reset/import).",
+      "acceptance_criteria": [
+        "stage-3/RUN.md references stage-3/ (not stage-1/ or stage-2/).",
+        "Docker image builds cleanly and starts with --network none and -e PORT=<port>, returning 200 on GET /health within 60s.",
+        "stage-1/ and stage-2/ remain completely untouched since stage-1-final and stage-2-final."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-003",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "POST /releases accepts an optional \"requires\" field containing a list of 0 to 10 requirement objects, each with {\"package\": <name>, \"range\": <range>}; omitting \"requires\" means the release requires nothing.",
+      "acceptance_criteria": [
+        "POST /releases without \"requires\" succeeds (201) and stores an empty requirement list [].",
+        "POST /releases with \"requires\": [] succeeds (201) and stores [].",
+        "POST /releases with 10 valid requirements succeeds (201); 11 requirements, non-list requires, null requires, or objects with missing/extra fields return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-004",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "Each requirement in POST /releases names a valid package in the same ecosystem as the release, other than the release's own package, and at most once per release.",
+      "acceptance_criteria": [
+        "Requirement package name must match §3 package name syntax (^[a-z0-9][a-z0-9-]{0,63}$); otherwise 422 validation_failed.",
+        "A requirement naming the release's own package (self-requirement) returns 422 validation_failed.",
+        "Duplicate package names within the same release's requires list return 422 validation_failed.",
+        "Extra fields on a requirement object (such as \"ecosystem\") return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-005",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "Each requirement's range follows §3 range semantics ({\"introduced\": <version or null>, \"fixed\": <version or null>}) validated and compared in the release's ecosystem's version order.",
+      "acceptance_criteria": [
+        "Both introduced and fixed must be null or valid versions (<= 64 chars, valid syntax) for the release's ecosystem; otherwise 422 validation_failed.",
+        "When both introduced and fixed are non-null, introduced must be strictly older than fixed in the release's ecosystem's version order (including equivalence: equal-valued versions fail with 422 validation_failed).",
+        "Extra or missing keys on the range object return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-006",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "A package named in a release's \"requires\" need not have any release yet when POST /releases is accepted.",
+      "acceptance_criteria": [
+        "POST /releases referencing a not-yet-released package in \"requires\" succeeds with 201.",
+        "Later releasing that package and scanning deployments with both packages activates the requirement edge and range check."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-007",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "Every release record returned by the API always includes the \"requires\" field, returning [] when the release has no requirements, and preserves raw version text in requirement ranges.",
+      "acceptance_criteria": [
+        "POST /releases without \"requires\" returns {\"release\": {..., \"requires\": []}}.",
+        "POST /releases with \"requires\" returns each requirement with exact raw introduced/fixed version strings as submitted."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-008",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "On a deployment, package A requires package B (in the same ecosystem) when the release of the version of A that the deployment runs lists B in its requires.",
+      "acceptance_criteria": [
+        "Lookup of the running release of A uses ecosystem version equivalence (e.g., wren/heron/crane equivalent version text resolves to the released record and its requires).",
+        "Requirements never cross ecosystems: (wren, app) requiring libz references (wren, libz) only, never (crane, libz) or (plain, libz)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-009",
+      "section": "Requirements",
+      "category": "requirements",
+      "requirement": "A requirement of package A on package B with range R holds on a deployment if and only if the deployment runs (same ecosystem, B) at a version inside R (introduced is null or v >= introduced, and fixed is null or v < fixed in the ecosystem's order).",
+      "acceptance_criteria": [
+        "If the deployment does not run (ecosystem, B), the requirement does not hold.",
+        "Half-open boundary: v == introduced holds; v == fixed does not hold (under ecosystem equivalence).",
+        "Unbounded introduced (null) allows any version < fixed; unbounded fixed (null) allows any version >= introduced; both null holds for any version of B that the deployment runs."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-010",
+      "section": "Top-level packages",
+      "category": "via",
+      "requirement": "A package that a deployment runs is top-level if and only if no other package that the deployment runs requires it.",
+      "acceptance_criteria": [
+        "Top-level status is determined solely by the requires graph among packages the deployment currently runs (regardless of whether an incoming requirement's version range currently holds or is violated).",
+        "A package required only by a release that the deployment does not currently run remains top-level.",
+        "A package in a mutual cycle A -> B -> A with no external unrequired package is not top-level."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-011",
+      "section": "Top-level packages",
+      "category": "via",
+      "requirement": "Every exposure record includes \"via\": the list of top-level packages on that deployment from which the exposure's package is reachable by following requires edges between packages the deployment runs, including the exposure's own package when it is top-level.",
+      "acceptance_criteria": [
+        "If the exposed package itself is top-level, \"via\" is [package].",
+        "If top-level packages api and worker both reach libz (directly or transitively through intermediate running packages), \"via\" includes both api and worker.",
+        "Intermediate packages that are not run by the deployment do not bridge reachability.",
+        "When a scan changes what a deployment runs, \"via\" on open exposures updates to reflect the new dependency graph."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-012",
+      "section": "Top-level packages",
+      "category": "via",
+      "requirement": "Each entry in \"via\" is a package name string (without ecosystem), sorted in ascending package name order (string order), with no duplicates.",
+      "acceptance_criteria": [
+        "Diamond DAGs (e.g. api -> mid1 -> libz and api -> mid2 -> libz) list \"api\" exactly once in \"via\".",
+        "Multiple reaching top-level packages appear in ascending character-by-character package order (e.g. [\"api\", \"worker\"]).",
+        "\"via\" contains only package names from the same ecosystem as the exposure."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-013",
+      "section": "Top-level packages",
+      "category": "via",
+      "requirement": "When no top-level package can reach an exposure's package (for example, all reaching nodes lie exclusively in cycles), \"via\" is the empty list [].",
+      "acceptance_criteria": [
+        "In a pure cycle A <-> B where B is exposed and no top-level package points into the cycle, \"via\" is [] (not null, no infinite recursion).",
+        "In a cycle A <-> B where a top-level package C requires A, \"via\" for both A and B is [\"c\"] (cycle traversal terminates cleanly)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-014",
+      "section": "Plans / Rule 3",
+      "category": "plans",
+      "requirement": "Rule 3 extension: a deployment's upgrades in a plan on one day are carried out together simultaneously, and after they are carried out together, every requirement of an upgraded package must hold and every requirement on an upgraded package must hold.",
+      "acceptance_criteria": [
+        "Upgrading package P to version V whose requires list includes Q is invalid unless, after applying all of the deployment's planned upgrades for that day simultaneously, the deployment runs Q at a version inside V's required range.",
+        "Upgrading package Q to version V is invalid if any other package P that the deployment runs (upgraded or not) requires Q and V lies outside P's post-plan required range.",
+        "Simultaneous co-upgrade succeeds when neither single upgrade alone would satisfy requirements (e.g. api 1->2 requiring libz>=1.1 together with libz 1->1.1)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-015",
+      "section": "Plans / Rule 3",
+      "category": "plans",
+      "requirement": "Rule 3 allows upgrading non-exposed helper packages on an in-window, non-frozen deployment (to a strictly newer non-yanked release) as part of a co-upgrade set, while pre-existing broken requirements between two un-upgraded packages do not block upgrading an unrelated package.",
+      "acceptance_criteria": [
+        "A plan may include upgrades of unexposed client packages (e.g., api and worker) alongside the exposed dependency (libz) when required to satisfy Rule 3.",
+        "If packages X and Y have a pre-existing broken requirement on a deployment and neither X nor Y is upgraded, upgrading an unrelated exposed package Z is still allowed by Rule 3."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-016",
+      "section": "Plans / Rule 3",
+      "category": "plans",
+      "requirement": "Every upgrade in a plan (including helper upgrades in co-upgrade sets) continues to satisfy all Stage 1 and Stage 2 Rule 3 constraints: deployment window includes plan day (day % 7), deployment not frozen on plan day, package currently run by deployment, target version released, non-yanked, strictly newer than running version, at most one upgrade per (deployment, ecosystem, package), and total slots (with Stage 2 shared-slot rules) <= slots.",
+      "acceptance_criteria": [
+        "No co-upgrade set may upgrade a package on a frozen or out-of-window deployment.",
+        "No co-upgrade set may target a yanked release or a version <= the running version.",
+        "Total slot cost across all upgrades in the plan (counting shared (ecosystem, package, to_version_key) once for wren/heron/crane and once per upgrade for plain) never exceeds slots."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-017",
+      "section": "Plans / Rule 4",
+      "category": "plans",
+      "requirement": "Replaced Rule 4: a plan's upgrades take fewer than slots slots only when no set of upgrades of one deployment, which Rule 3 allows to be added to the plan together (within the remaining slot budget), would close an open exposure.",
+      "acceptance_criteria": [
+        "If a deployment has an open exposure closable only by a multi-upgrade set (e.g., 3 upgrades costing 3 slots in the spec api/worker/libz example) and 3 slots remain, a plan taking fewer than slots without closing that exposure violates Rule 4.",
+        "If only 2 slots remain and the smallest valid co-upgrade set costs 3 slots, Rule 4 allows leaving those 2 slots unused and the exposure open.",
+        "If a co-upgrade set reuses an already-planned shared (ecosystem, package, version) upgrade in wren/heron/crane so its incremental slot cost fits within remaining slots, Rule 4 recognizes it as addable."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-018",
+      "section": "Plans / Rule 3 & 4",
+      "category": "plans",
+      "requirement": "A plan may not violate a co-upgraded client's upper-bound requirement (e.g. moving libz to 2.0.0 when upgraded worker 2.0.0 requires libz in [1.1.0, 2.0.0)) and must preserve original release version text in returned upgrades.",
+      "acceptance_criteria": [
+        "When api 2.0.0 requires libz >= 1.1.0 and worker 2.0.0 requires 1.1.0 <= libz < 2.0.0, choosing libz 2.0.0 is forbidden; libz 1.1.0 satisfies both.",
+        "Every upgrade object in POST /plans response uses exact release version strings and includes ecosystem."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-019",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "GET /exposures, GET /summary, and GET /deployments/{deployment_id} accept an optional as_of query parameter: an integer from 0 to the highest accepted day (inclusive); any other value returns 422 validation_failed.",
+      "acceptance_criteria": [
+        "as_of=0 is accepted when highest accepted day >= 0 (including immediately after POST /_test/reset).",
+        "as_of equal to highest accepted day is accepted and matches the current-state response.",
+        "as_of < 0, as_of > highest accepted day, non-numeric text (e.g. abc), floats (1.5), empty string (as_of=), or booleans return 422 validation_failed.",
+        "Rejected requests (4xx) do not advance the highest accepted day, so as_of equal to a rejected request's higher day returns 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-020",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "On GET /exposures, as_of validation is checked after limit and after (and after authentication and caller authorization per §4).",
+      "acceptance_criteria": [
+        "Invalid limit combined with invalid as_of fails on limit (422 validation_failed referencing limit / before as_of).",
+        "Invalid after cursor combined with invalid as_of fails on after (422 validation_failed before as_of).",
+        "Missing/bad token with invalid as_of returns 401 unauthenticated; forbidden role returns 403 forbidden; unknown deployment_id on GET /deployments/{id}?as_of=bad returns 404 not_found before query validation."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-021",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "With as_of=D, every supported GET endpoint reflects the exact state at the end of day D: after every accepted request whose day <= D, and excluding every request whose day > D.",
+      "acceptance_criteria": [
+        "Multiple accepted requests on the same day D are all included in as_of=D (end-of-day state, e.g. final scan/change/advisory/exploited update on day D).",
+        "Releases, advisories, exploited flags, scans, deployment changes, yanks, freezes, and plans accepted with day > D have zero effect on as_of=D responses."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-022",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "GET /exposures?as_of=D returns the exposures open at the end of day D, with the version and via they had at the end of day D, exploited=(exploited_day <= D), and overdue=(D > fix_by).",
+      "acceptance_criteria": [
+        "An exposure opened on day 2 and closed by a scan on day 5 is present for as_of=2..4 with its day-D version and via, and absent for as_of=1 and as_of=5.",
+        "An exposure whose advisory was flagged exploited on day 6 has exploited=false for as_of=5 and exploited=true for as_of=6.",
+        "An exposure with fix_by=10 has overdue=false for as_of=10 and overdue=true for as_of=11.",
+        "If a deployment scan on day 4 changes packages (changing version or via without closing the exposure, or closing and reopening on a later day), as_of=3 returns the day-3 version/via/opened_day/fix_by while as_of=4 returns the day-4 state."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-023",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "All other query parameters and RBAC rules of GET /exposures (team, deployment_id, advisory_id, ecosystem, package, severity, exploited, overdue, limit, after) apply identically with as_of=D, evaluated against the day-D state.",
+      "acceptance_criteria": [
+        "Filtering by exploited=true or overdue=true with as_of=D filters using day-D exploited/overdue status (not current day).",
+        "Filtering by ecosystem, deployment_id, advisory_id, package, severity, and pagination (limit/after) work cleanly with as_of=D.",
+        "Team tokens only see their own deployments' exposures with as_of=D; cross-team isolation is preserved."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-024",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "GET /summary?as_of=D returns day=D and computes open_exposures, overdue, exploited_open, and risk from the exposures open at the end of day D using day-D weights (§11: day-D deployment criticality, day-D exploited status, day-D overdue status).",
+      "acceptance_criteria": [
+        "GET /summary?as_of=D returns \"day\": D.",
+        "If a deployment's criticality changed on day 10 via POST /deployments/{id}/changes, GET /summary?as_of=9 uses the pre-change criticality and GET /summary?as_of=10 uses the post-change criticality.",
+        "GET /summary?as_of=D requires ops role (403 forbidden for team/feed/scanner)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-025",
+      "section": "Reading the past",
+      "category": "as_of",
+      "requirement": "GET /deployments/{deployment_id}?as_of=D shows the deployment as it stood at the end of day D: its criticality and windows on day D, packages reported by its latest scan with day <= D, and that scan's day as last_scan_day (or null if no scan occurred on or before day D).",
+      "acceptance_criteria": [
+        "Before the deployment's first scan (e.g. scan on day 5, query as_of=4), packages is [] and last_scan_day is null.",
+        "After a scan on day 5 and another on day 9, as_of=7 returns the day-5 packages in (ecosystem, package) order and last_scan_day=5.",
+        "After POST /deployments/{id}/changes on day 8 updating criticality and windows, as_of=7 returns original criticality/windows and as_of=8 returns the updated criticality/windows.",
+        "Team tokens can query their own deployment with as_of=D and receive 404 not_found for another team's deployment."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-026",
+      "section": "Reading the past / Persistence",
+      "category": "persistence",
+      "requirement": "Historical state required to answer as_of queries survives container SIGKILL restarts and Stage-3 to Stage-3 export/import transfers without loss of fidelity.",
+      "acceptance_criteria": [
+        "After docker kill && docker start, GET /exposures?as_of=D, GET /summary?as_of=D, and GET /deployments/{id}?as_of=D return identical results to pre-restart responses across all historical days.",
+        "After Stage-3 GET /_test/export -> POST /_test/import, all historical as_of=D queries return identical results."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-027",
+      "section": "Upgrades",
+      "category": "transfer",
+      "requirement": "POST /_test/import accepts a document exported by the Stage 2 service (in addition to Stage 3 exports and Stage 1 exports): imported Stage 2 releases have requires=[], every package preserves its ecosystem, and the quarter continues seamlessly from where the export left off.",
+      "acceptance_criteria": [
+        "Live export from a Stage 2 container imported into Stage 3 returns 204 and preserves teams, deployments, tokens, releases (with requires=[]), yanks, advisories, exploited_day, freezes, scans, exposures (with via computed), plans, and highest day.",
+        "Subsequent Stage 3 requests (including releases with requires, scans, plans, and as_of queries >= imported highest day) operate seamlessly on the imported state."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-028",
+      "section": "Upgrades",
+      "category": "transfer",
+      "requirement": "After importing a Stage 2 export document, any mutating request completed before the export is repeated exactly as it was (same status code and response body) when retried with the same Idempotency-Key and caller/body.",
+      "acceptance_criteria": [
+        "Replaying a pre-export POST /releases, POST /advisories, POST /yanks, POST /freezes, POST /scans, or POST /plans key returns the exact pre-export status and body (even if the current highest day is higher or Stage 3 fields like requires/via were absent pre-export).",
+        "Reusing a pre-export key with a different body or path returns 409 idempotency_key_reuse."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-029",
+      "section": "Upgrades",
+      "category": "transfer",
+      "requirement": "After importing a Stage 2 (or Stage 1) export document, as_of on GET /exposures, GET /summary, and GET /deployments/{deployment_id} must be at least the highest day recorded in the imported document; any earlier as_of returns 422 validation_failed.",
+      "acceptance_criteria": [
+        "If a Stage 2 export records highest day H (e.g. H=15), querying as_of=14 (or as_of=0) returns 422 validation_failed on /exposures, /summary, and /deployments/{id}.",
+        "Querying as_of=H (15) succeeds and returns the imported end-of-day-H snapshot.",
+        "After advancing to day 18 in Stage 3, as_of=15..18 succeed while as_of=14 still returns 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-030",
+      "section": "A starting policy",
+      "category": "planner",
+      "requirement": "Stage 3 starting policy adapts §14 with iterative single-upgrade passes followed by minimal-size single-deployment co-upgrade sets: single upgrades are added only when Rule 3 allows them (oldest closing version allowed by Rule 3), restarting the walk whenever any upgrade is added; when a full walk adds nothing, add a Rule-3-allowed co-upgrade set with the fewest upgrades for the first closable exposure on the ranked list and walk again, stopping when none exists.",
+      "acceptance_criteria": [
+        "Single-upgrade walk ranks exposures by §14 order (weight desc, deployment_id asc, advisory_id asc), skips exposures with no Rule-3-allowed single closing version, and restarts the walk after adding an upgrade (so newly unblocked exposures can close in subsequent single passes).",
+        "When a walk adds nothing, the co-upgrade fallback picks the first ranked exposure closable by a single-deployment Rule-3-allowed upgrade set within remaining slots, selects a valid set with minimum upgrade count, adds it, and restarts the walk.",
+        "Starting policy satisfies Rules 1–5 with 0 violations on all dependency/co-upgrade shapes."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-031",
+      "section": "Performance & Concurrency",
+      "category": "performance",
+      "requirement": "Under Stage 1 §2 max volume (300 deployments, 100 packages, 3,000 releases with requires, 600 advisories, 30 packages/deployment, 180 days) and up to 50 concurrent in-flight requests, all API endpoints (including POST /plans and historical as_of reads) stay within the 1s per-request timeout and 3 GiB RAM limit.",
+      "acceptance_criteria": [
+        "Populated multi-ecosystem + multi-day as_of parallel probe (200 requests, 50 concurrency) returns 0 errors with p99 and max latency <= 1000ms.",
+        "Concurrent writes (including duplicate Idempotency-Keys and same-day plans) execute cleanly with zero 500s or state corruption.",
+        "Memory footprint for 180 days of historical state stays well within the 3 GiB container limit."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-032",
+      "section": "Dashboard Continuity (Stage 2 + Stage 3 UI)",
+      "category": "ui",
+      "requirement": "GET /dashboard preserves every Stage 2 contract invariant and data-testid (dashboard-token, dashboard-open, dashboard-refresh, dashboard-error, summary-*, exposures, exposures-ecosystem, exposure-<id> rows, pre-open hiding, plain-integer counts, 50-row cap, offline --network none), while any Stage 3 UI additions (via, requires, as_of inspector) render cleanly at 375x812 and 1440x900 with zero errors or overflow.",
+      "acceptance_criteria": [
+        "Headless Playwright check on GET /dashboard passes at 375x812 and 1440x900 (light & dark) with 0 console errors, 0 page errors, 0 failed/external requests, and 0px horizontal overflow.",
+        "Pre-open state makes zero API calls and displays zero rows/summary metrics; invalid token shows dashboard-error; valid token caps displayed exposure rows at 50.",
+        "GET /health, GET /dashboard, and static assets return 200 under docker run --network none."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-033",
+      "section": "Optimizer Verification",
+      "category": "optimizer",
+      "requirement": "Stage 3 optimizer (stage-3/app/planner.py & stage-3/app/planner_lib/) beats the Stage 3 starting policy across all world_3.PROFILES on held-out seeds with 0 Rule 1–5 violations and deterministic bounded latency (<= 1s at max volume), documented in stage-3/bench/results.json.",
+      "acceptance_criteria": [
+        "stage-3/bench/results.json records valid JSON metrics across every profile in world_3.PROFILES on held-out seeds with 0 violations and clear improvement over the Stage 3 starting policy.",
+        "Zero stage-3/app/ diff between results.json measured_at_commit and the integrated main commit.",
+        "Stress/fuzz tests verify 0 Rule 3/4 violations on dependency chains, diamonds, cycles, yanks, freezes, and shared slots."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S3-034",
+      "section": "Stage Isolation & Official Harness",
+      "category": "isolation",
+      "requirement": "Integrated stage-3/ passes mandates/tools/check_stage.py --track exposure --stage 3 --mode isolated with claimed stage 3, zero stage-1/ and stage-2/ modifications, and zero stage-4 leakage.",
+      "acceptance_criteria": [
+        "check_stage.py reports stage 1 pass, stage 2 pass, stage 3 pass, stage 4 fail (log redacted), highest contiguous stage 3, claimed stage 3, overshoot null.",
+        "git diff stage-1-final..HEAD -- stage-1/ and git diff stage-2-final..HEAD -- stage-2/ are both empty.",
+        "Zero symlinks, nested .git directories, credentials, or stage-4 references in stage-3/."
+      ]
+    }
+  ]
+}
