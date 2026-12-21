@@ -1,13 +1,12 @@
 # Stage 1 Status — optimizer
 
-- **State:** in progress (Round 1 screening; waiting for spec part 6 (§§12–14) and builder-core's skeleton)
+- **State:** handed off for review; no module commits while it is under review
 - **Done:**
-  - `stage-1/app/planner_lib/` (candidate generation that fills the plan per rules 3–4; index and rolling-week selectors)
-  - `stage-1/bench/` (`sim.py` plays `world_1` without HTTP; `bench.py` runs seeds in parallel, about 10 s per screen)
-  - Proposed the `plan_day` state contract to builder-core in the room
-- **Early screen (tuning seeds 100–109, default profile, against a current-weight greedy):**
-  index with horizon 7, alpha 0.15–0.3, exploit 0.2: about +5.7% mean loss reduction, no violations;
-  rolling-week and strong prevention are much worse
+  - `stage-1/app/planner.py` + `planner_lib/`: look-ahead index planner, integer arithmetic, §14 fallback
+  - `stage-1/bench/`: `bench.py` (screen / held-out), `stress.py`, `http_check.py`, `probe_populated.py`, `results.json`
+  - Held-out (seeds 5000–5019, default + largest): mean score 60.22, worst 46.9, 0 violations
+  - Code commit measured: `3504cf4771b15b623048a6ad69f44fb2734af0ce`
+- **In progress:** nothing
+- **Next:** fix any reviewer rejection; re-run the bench if another seat lands a late backend change
 - **Harness files read:** `challenges/exposure/test/world_1.py`, `held.py` only (not the held-quarter key)
-- **Next:** add the §14 starting policy as the scoring baseline; refine; held-out seeds 5000–5019; wire `stage-1/app/planner.py` after bootstrap merges
 - **Note:** `/Users/factory/seats/optimizer/` holds leftovers of an earlier run (`scratch/`, `repo.old.*`). Their contents were not opened or used.
