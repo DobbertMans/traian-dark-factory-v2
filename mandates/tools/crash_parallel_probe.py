@@ -2,8 +2,8 @@
 """Generic HTTP concurrency, latency, and restart-persistence probe.
 
 Track-agnostic utility used by code-writing, testing, benchmarking, and review
-seats to verify concurrency safety, tail latency, and state persistence across
-abrupt restarts.
+seats to verify concurrency safety, tail latency (including under populated
+state), and state persistence across abrupt restarts.
 """
 from __future__ import annotations
 
@@ -12,16 +12,46 @@ import concurrent.futures
 import json
 import statistics
 import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
 
 
-def _request(url: str, method: str, body: bytes | None, timeout: float) -> tuple[int, float, str, bytes]:
+def _parse_headers(raw_headers: list[str] | None) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in raw_headers or []:
+        if ":" not in item:
+            raise ValueError(f"Invalid --header value (expected 'Name: Value'): {item!r}")
+        name, value = item.split(":", 1)
+        parsed[name.strip()] = value.strip()
+    return parsed
+
+
+def _run_setup_cmd(cmd: str) -> tuple[bool, dict[str, object]]:
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        return False, {
+            "ok": False,
+            "phase": "setup-cmd",
+            "returncode": proc.returncode,
+            "stderr": proc.stderr.strip()[-300:],
+            "stdout": proc.stdout.strip()[-300:],
+        }
+    return True, {}
+
+
+def _request(
+    url: str,
+    method: str,
+    body: bytes | None,
+    timeout: float,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, float, str, bytes]:
     start = time.monotonic()
     req = urllib.request.Request(url, data=body, method=method)
-    if body is not None:
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    if body is not None and not any(k.lower() == "content-type" for k in (headers or {})):
         req.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -43,13 +73,27 @@ def _normalize(payload: bytes) -> object:
 
 
 def cmd_parallel(args: argparse.Namespace) -> int:
+    try:
+        headers = _parse_headers(args.header)
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "phase": "args", "error": str(exc)}))
+        return 2
+
+    if args.setup_cmd:
+        ok, err_payload = _run_setup_cmd(args.setup_cmd)
+        if not ok:
+            print(json.dumps(err_payload, indent=2))
+            return 1
+
+    urls = [args.url, *(args.extra_url or [])]
     body = args.body.encode("utf-8") if args.body is not None else None
     latencies: list[float] = []
     statuses: dict[str, int] = {}
     errors: list[str] = []
 
-    def worker(_idx: int) -> tuple[int, float, str, bytes]:
-        return _request(args.url, args.method, body, args.timeout)
+    def worker(idx: int) -> tuple[int, float, str, bytes]:
+        target_url = urls[idx % len(urls)]
+        return _request(target_url, args.method, body, args.timeout, headers)
 
     t0 = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
@@ -65,7 +109,7 @@ def cmd_parallel(args: argparse.Namespace) -> int:
     p50 = statistics.median(latencies) if latencies else 0.0
     p95 = latencies[int(0.95 * (len(latencies) - 1))] if latencies else 0.0
     p99 = latencies[int(0.99 * (len(latencies) - 1))] if latencies else 0.0
-    summary = {
+    summary: dict[str, object] = {
         "url": args.url,
         "method": args.method,
         "requests": args.requests,
@@ -81,26 +125,44 @@ def cmd_parallel(args: argparse.Namespace) -> int:
         "error_count": len(errors),
         "sample_errors": errors[:5],
     }
+    if args.extra_url:
+        summary["urls"] = urls
+    if args.setup_cmd:
+        summary["setup_ran"] = True
     print(json.dumps(summary, indent=2))
     if args.max_ms and summary["latency_ms"]["max"] > args.max_ms:
+        return 1
+    if args.p99_ms and summary["latency_ms"]["p99"] > args.p99_ms:
         return 1
     return 0 if not errors else 1
 
 
 def cmd_restart(args: argparse.Namespace) -> int:
-    code, _, err, _ = _request(args.health_url, "GET", None, args.timeout)
+    try:
+        headers = _parse_headers(args.header)
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "phase": "args", "error": str(exc)}))
+        return 2
+
+    code, _, err, _ = _request(args.health_url, "GET", None, args.timeout, headers)
     if code != 200:
         print(json.dumps({"ok": False, "phase": "pre-health", "status": code, "error": err}))
         return 1
 
+    if args.setup_cmd:
+        ok, err_payload = _run_setup_cmd(args.setup_cmd)
+        if not ok:
+            print(json.dumps(err_payload, indent=2))
+            return 1
+
     if args.setup_url:
         setup_body = args.setup_body.encode("utf-8") if args.setup_body is not None else None
-        s_code, _, s_err, _ = _request(args.setup_url, args.setup_method, setup_body, args.timeout)
+        s_code, _, s_err, _ = _request(args.setup_url, args.setup_method, setup_body, args.timeout, headers)
         if not 200 <= s_code < 300:
             print(json.dumps({"ok": False, "phase": "setup-write", "status": s_code, "error": s_err}))
             return 1
 
-    b_code, _, b_err, before_raw = _request(args.state_url, "GET", None, args.timeout)
+    b_code, _, b_err, before_raw = _request(args.state_url, "GET", None, args.timeout, headers)
     if not 200 <= b_code < 300:
         print(json.dumps({"ok": False, "phase": "state-before", "status": b_code, "error": b_err}))
         return 1
@@ -121,7 +183,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
     last_err = ""
     recovered = False
     while time.monotonic() < deadline:
-        code, _, err, _ = _request(args.health_url, "GET", None, args.timeout)
+        code, _, err, _ = _request(args.health_url, "GET", None, args.timeout, headers)
         if code == 200:
             recovered = True
             break
@@ -133,7 +195,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
         return 1
 
     recovery_ms = round((time.monotonic() - t0) * 1000.0, 2)
-    a_code, _, a_err, after_raw = _request(args.state_url, "GET", None, args.timeout)
+    a_code, _, a_err, after_raw = _request(args.state_url, "GET", None, args.timeout, headers)
     if not 200 <= a_code < 300:
         print(json.dumps({
             "ok": False,
@@ -169,18 +231,47 @@ def main() -> int:
 
     p_par = sub.add_parser("parallel", help="Run concurrent HTTP requests and report tail latency.")
     p_par.add_argument("--url", required=True)
+    p_par.add_argument(
+        "--extra-url",
+        action="append",
+        default=[],
+        help="Optional additional URLs mixed round-robin with --url during the burst (repeatable)",
+    )
+    p_par.add_argument(
+        "--header",
+        action="append",
+        default=[],
+        help="Optional HTTP header 'Name: Value' added to every request (repeatable)",
+    )
+    p_par.add_argument(
+        "--setup-cmd",
+        default=None,
+        help="Optional shell command run before the timed burst (e.g. to populate realistic state)",
+    )
     p_par.add_argument("--method", default="GET")
     p_par.add_argument("--body", default=None, help="Optional JSON request body string")
     p_par.add_argument("--requests", type=int, default=20)
     p_par.add_argument("--concurrency", type=int, default=10)
     p_par.add_argument("--timeout", type=float, default=5.0)
     p_par.add_argument("--max-ms", type=float, default=0.0, help="Fail if max latency exceeds this (ms)")
+    p_par.add_argument("--p99-ms", type=float, default=0.0, help="Fail if p99 latency exceeds this (ms)")
     p_par.set_defaults(func=cmd_parallel)
 
     p_res = sub.add_parser("restart", help="Restart service and verify state persistence before vs. after.")
     p_res.add_argument("--health-url", required=True)
     p_res.add_argument("--state-url", required=True, help="GET URL whose response must remain identical across restart")
     p_res.add_argument("--restart-cmd", required=True, help="Shell command that kills/restarts the service")
+    p_res.add_argument(
+        "--header",
+        action="append",
+        default=[],
+        help="Optional HTTP header 'Name: Value' added to every request (repeatable)",
+    )
+    p_res.add_argument(
+        "--setup-cmd",
+        default=None,
+        help="Optional shell command run before capturing pre-restart state (e.g. to populate state)",
+    )
     p_res.add_argument("--setup-url", default=None, help="Optional write URL invoked before reading initial state")
     p_res.add_argument("--setup-method", default="POST")
     p_res.add_argument("--setup-body", default=None, help="Optional JSON body for --setup-url")
