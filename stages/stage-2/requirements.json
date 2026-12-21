@@ -8,7 +8,7 @@
       "count": 21
     },
     "reviewer": {
-      "commit": "70a63c9d124e596568f451005bd647cb0ae9b6ad",
+      "commit": "c01b8079f25bbfcaf4f555f23a1724e266f11c36",
       "file": "stages/stage-2/requirements_reviewer.json",
       "count": 34
     }
@@ -270,11 +270,11 @@
       "id": "REV-S2-008",
       "section": "Versions",
       "category": "versions",
-      "requirement": "Wherever a version is expected (releases, advisory range bounds, scans, yanks), text that is not valid in the package's ecosystem syntax or is longer than 64 characters returns 422 validation_failed; advisory range bounds are validated and ordered in the advisory's ecosystem.",
+      "requirement": "Wherever a version is expected (releases, advisory range bounds, scans, yanks), text that is not valid in the package's ecosystem syntax or is longer than 64 characters returns 422 validation_failed; advisory range bounds (introduced, fixed) are validated and ordered in the advisory's ecosystem.",
       "acceptance_criteria": [
         "A version string of length 65 or more returns 422 validation_failed even if syntactically valid.",
         "A version valid in one ecosystem (e.g. heron 2.0 or crane 1.2-3 or wren 1.0.0-rc.1) is rejected with 422 validation_failed when submitted for an incompatible ecosystem (e.g. plain).",
-        "Advisory ranges with invalid bound order under the advisory's ecosystem comparator (e.g. min > max, or min == max when either bound is exclusive) return 422 validation_failed."
+        "Advisory ranges with non-null introduced and fixed that fail introduced < fixed under the advisory's ecosystem comparator (including equivalent versions) return 422 validation_failed."
       ]
     },
     {
@@ -390,7 +390,7 @@
       "acceptance_criteria": [
         "0:1.2 == 1.2 == 1.2-0 == 1.02-00.",
         "1:0.1 > 9.9.",
-        "1.0~rc1 < 1.0~ < 1.0 < 1.0A < 1.0a < 1.0.1 < 1.0+dfsg.",
+        "1.0~ < 1.0~rc1 < 1.0 < 1.0A < 1.0a < 1.0.1 < 1.0+dfsg.",
         "1.2 < 1.10 and 1.2-1 < 1.2-2."
       ]
     },
@@ -434,9 +434,9 @@
       "category": "yanks",
       "requirement": "POST /yanks (caller: feed, Idempotency-Key required per §12) accepts {\"ecosystem\"?: ..., \"package\": ..., \"version\": ..., \"day\": ...}, enforces monotonic day (§4) and valid version syntax, matches a released version by equivalence, and returns 200 {\"yank\": {\"ecosystem\", \"package\", \"version\": \"<as originally released>\", \"day\"}}.",
       "acceptance_criteria": [
-        "Non-feed authenticated callers receive 403 forbidden; unauthenticated callers receive 401 unauthorized.",
+        "Non-feed authenticated callers receive 403 forbidden; unauthenticated callers receive 401 unauthenticated.",
         "Missing/invalid Idempotency-Key returns 422 validation_failed; same caller + key + path + body replays exact original response; same caller + key with different body/path returns 409 idempotency_key_reuse.",
-        "day < highest_accepted_day returns 409 day_out_of_order.",
+        "day < highest_accepted_day returns 409 stale_time.",
         "If heron libz was released as \"2.0\" and yanked with \"2.0.0\", response returns \"version\": \"2.0\"."
       ]
     },
@@ -469,10 +469,10 @@
       "category": "freezes",
       "requirement": "POST /freezes (caller: team for own deployments or ops for any deployment, Idempotency-Key required per §12) accepts {\"deployment_id\", \"from\", \"until\", \"day\"} with integer days satisfying day <= from <= until and monotonic day >= highest_accepted_day, returning 201 {\"freeze\": {\"deployment_id\", \"from\", \"until\", \"day\"}}; unknown deployment or another team's deployment to a team caller returns 404 not_found.",
       "acceptance_criteria": [
-        "feed and scanner callers receive 403 forbidden; unauthenticated callers receive 401 unauthorized.",
+        "feed and scanner callers receive 403 forbidden; unauthenticated callers receive 401 unauthenticated.",
         "Team caller freezing another team's deployment or an unknown deployment receives 404 not_found; ops freezing an unknown deployment receives 404 not_found.",
         "from < day, until < from, negative days, non-integers, or missing/extra fields return 422 validation_failed.",
-        "day < highest_accepted_day returns 409 day_out_of_order.",
+        "day < highest_accepted_day returns 409 stale_time.",
         "Idempotency-Key behavior follows §12 (replays exact status/body on retry; 409 idempotency_key_reuse on mismatch)."
       ]
     },
