@@ -1,0 +1,253 @@
+{
+  "stage": 1,
+  "track": "exposure",
+  "source_spec": "challenges/exposure/spec/stage-1.md",
+  "author": "tester",
+  "requirements": [
+    {
+      "id": "REQ-1.1",
+      "section": "1",
+      "category": "invariant",
+      "rule": "Deployment packages only change via latest scan",
+      "details": "What a deployment runs is exclusively what its latest accepted scan reported. Plans, releases, advisories, exploited flags, and deployment changes never alter a deployment's running packages."
+    },
+    {
+      "id": "REQ-1.2",
+      "section": "1",
+      "category": "invariant",
+      "rule": "Exposure definition",
+      "details": "A deployment is exposed to an advisory if and only if it currently runs the advisory's package at a version inside at least one of the advisory's ranges."
+    },
+    {
+      "id": "REQ-1.3",
+      "section": "1",
+      "category": "invariant",
+      "rule": "Plan upgrade validity constraints",
+      "details": "A plan for day d upgrades only deployments whose windows include d (d mod 7 in windows), only packages the deployment currently runs, and only to a released version strictly newer than the version the deployment currently runs. It contains at most slots upgrades total and at most one upgrade per (deployment_id, package)."
+    },
+    {
+      "id": "REQ-1.4",
+      "section": "1",
+      "category": "invariant",
+      "rule": "Plan slot saturation condition",
+      "details": "A plan may contain fewer than slots upgrades only when no further upgrade allowed by REQ-1.3 would close an open exposure (i.e., move the package to a released newer version outside every range of at least one currently open exposure on that deployment and package)."
+    },
+    {
+      "id": "REQ-1.5",
+      "section": "1",
+      "category": "invariant",
+      "rule": "Exposure fix_by immutability",
+      "details": "An exposure's fix_by day is computed when the exposure opens and never changes while that exposure remains open, regardless of deployment criticality/window changes, advisory exploited flags, or re-scans at still-exposed versions."
+    },
+    {
+      "id": "REQ-1.6",
+      "section": "1",
+      "category": "invariant",
+      "rule": "Exact integer arithmetic",
+      "details": "All days, weights, severities, likelihoods, and risk sums use exact integer arithmetic."
+    },
+    {
+      "id": "REQ-2.1",
+      "section": "2",
+      "category": "deployment",
+      "rule": "Container build and PORT configuration",
+      "details": "Service is packaged with a Dockerfile and RUN.md command to build and start without manual setup; image accepts -e PORT=<port> and serves HTTP on that port with no outbound network access at runtime."
+    },
+    {
+      "id": "REQ-2.2",
+      "section": "2",
+      "category": "limits",
+      "rule": "Resource, concurrency, volume, and latency bounds",
+      "details": "Under 2 vCPU / 3 GiB RAM: healthy within 60 s of start; handles up to 50 concurrent in-flight requests; supports up to 20 teams, 300 deployments, 100 packages, 3,000 releases, 600 advisories, 30 packages per deployment, and 180 days; per-request latency within 1 s (10 s for POST /_test/reset and POST /_test/import)."
+    },
+    {
+      "id": "REQ-2.3",
+      "section": "2",
+      "category": "persistence",
+      "rule": "Crash-safe state persistence across abrupt restarts",
+      "details": "Disk is kept across container restarts including abrupt termination (SIGKILL) with no shutdown hook; every response already sent by the service remains true after restart, including all state and §12 idempotency records."
+    },
+    {
+      "id": "REQ-3.1",
+      "section": "3",
+      "category": "validation",
+      "rule": "Day field validation and monotonic time",
+      "details": "Every state-changing request carries day as an integer >= 0 (booleans, floats, strings, negative integers -> 422 validation_failed). Service uses request day, never wall-clock time. A request with day < highest accepted day returns 409 stale_time and changes nothing. Highest accepted day starts at 0 after reset and rises only on 200 or 201 responses (equal day == highest accepted day is allowed)."
+    },
+    {
+      "id": "REQ-3.2",
+      "section": "3",
+      "category": "validation",
+      "rule": "Maintenance window membership",
+      "details": "Day d is in a deployment's windows iff (d mod 7) is in the deployment's windows list."
+    },
+    {
+      "id": "REQ-3.3",
+      "section": "3",
+      "category": "validation",
+      "rule": "Version format and ordering",
+      "details": "Versions must be MAJOR.MINOR.PATCH: three non-negative integers of at most 9 digits each, separated by dots, with no leading zeros (0 itself allowed) and no extra characters. Comparison is numeric component-by-component (1.10.0 > 1.9.0). Invalid version strings -> 422 validation_failed."
+    },
+    {
+      "id": "REQ-3.4",
+      "section": "3",
+      "category": "validation",
+      "rule": "Advisory range semantics and validation",
+      "details": "Each range is {\"introduced\": <version|null>, \"fixed\": <version|null>}. Version v is inside iff (introduced is null or v >= introduced) and (fixed is null or v < fixed). When both are versions, introduced must be strictly older than fixed (otherwise 422 validation_failed). Both null is permitted."
+    },
+    {
+      "id": "REQ-3.5",
+      "section": "3",
+      "category": "validation",
+      "rule": "Package name and ID format and ordering",
+      "details": "Package names must match ^[a-z0-9][a-z0-9-]{0,63}$. IDs (team_id, deployment_id, advisory_id) must match ^[A-Za-z0-9_.:-]{1,64}$. Ordering compares strings character by character."
+    },
+    {
+      "id": "REQ-4.1",
+      "section": "4",
+      "category": "endpoint",
+      "rule": "Health endpoint",
+      "details": "GET /health requires no authentication and returns HTTP 200 once the service is ready."
+    },
+    {
+      "id": "REQ-4.2",
+      "section": "4",
+      "category": "contract",
+      "rule": "Error payload format and strict schema validation",
+      "details": "All errors return {\"error\": {\"code\": \"<code>\", \"message\": \"<text>\"}}. Malformed JSON, missing required fields, wrong types (including bool for int), out-of-range values, or any unknown/extra field in a request body or nested object return 422 validation_failed. Unknown path IDs return 404 not_found."
+    },
+    {
+      "id": "REQ-4.3",
+      "section": "4",
+      "category": "contract",
+      "rule": "Request validation precedence order",
+      "details": "Checks run strictly in order and fail on the first failure: (1) Bearer token authentication (401), (2) caller role authorization (403), (3) path ID existence/visibility (404), (4) request body and header schema validation (422), (5) repeated idempotency key handling (§12: replay or 409 idempotency_key_reuse), (6) stale_time check (409), (7) domain/state checks (404/409)."
+    },
+    {
+      "id": "REQ-4.4",
+      "section": "4",
+      "category": "endpoint",
+      "rule": "POST /_test/reset contract",
+      "details": "Unauthenticated. Replaces all state with {teams, deployments, feed_token, scanner_token, ops_token} and returns 204. IDs must satisfy ID format and be unique; tokens must be unique non-empty strings; criticality integer 1..5; windows non-empty list of distinct integers 0..6; every deployment's team_id must be listed. Invalid body returns 422 validation_failed and leaves prior state untouched. After reset, highest accepted day is 0 and releases, advisories, scans, plans, and idempotency history are cleared."
+    },
+    {
+      "id": "REQ-5.1",
+      "section": "5",
+      "category": "auth",
+      "rule": "Bearer authentication and role-based authorization",
+      "details": "All endpoints except GET /health and /_test/* require Authorization: Bearer <token>. Missing, malformed, or unknown token -> 401 unauthenticated. Known token lacking permission for the endpoint -> 403 forbidden. Role permissions: feed (POST /releases, POST /advisories, POST /advisories/{id}/exploited); scanner (POST /deployments/{id}/scans); team (GET /deployments/{id} and GET /exposures for own deployments only); ops (POST /plans, POST /deployments/{id}/changes, POST /tokens, GET /deployments/{id}, GET /exposures, GET /advisories/{id}, GET /summary)."
+    },
+    {
+      "id": "REQ-5.2",
+      "section": "5",
+      "category": "auth",
+      "rule": "Cross-team deployment isolation",
+      "details": "When a team caller requests GET /deployments/{deployment_id} or GET /exposures?deployment_id=... for a deployment belonging to another team, the service returns 404 not_found (never 403)."
+    },
+    {
+      "id": "REQ-5.3",
+      "section": "5",
+      "category": "endpoint",
+      "rule": "POST /tokens token rotation",
+      "details": "Caller: ops (requires Idempotency-Key). Gives feed, scanner, or a team a new non-empty token on day >= highest_accepted_day. Body accepts token, day, and either role (\"feed\" or \"scanner\") or team_id (never both, never neither, never role \"ops\" or \"team\"); invalid body -> 422 validation_failed. Unknown team_id -> 404 not_found. Token currently held or previously held by any caller -> 409 token_taken. Returns 200 {\"token\": {<role/team_id>, \"day\": <day>}} without repeating the token. Immediately invalidates the caller's old token (401 unauthenticated) and activates the new token; caller retains its §12 idempotency keys."
+    },
+    {
+      "id": "REQ-6.1",
+      "section": "6",
+      "category": "endpoint",
+      "rule": "POST /releases",
+      "details": "Caller: feed (requires Idempotency-Key). Body: {package, version, day}. Returns 201 {\"release\": {package, version, day}}. Package exists once it has at least one release. Duplicate (package, version) -> 409 already_released."
+    },
+    {
+      "id": "REQ-7.1",
+      "section": "7",
+      "category": "endpoint",
+      "rule": "POST /advisories",
+      "details": "Caller: feed (requires Idempotency-Key). Body: {advisory_id, package, ranges, severity, likelihood, day}. ranges has 1..10 valid ranges; severity integer 0..100; likelihood integer 0..1000. Package need not have a release yet. Duplicate advisory_id -> 409 already_exists. Returns 201 {\"advisory\": {advisory_id, package, ranges, severity, likelihood, published_day, exploited_day: null}}. Opens exposures immediately for deployments currently running an affected version."
+    },
+    {
+      "id": "REQ-7.2",
+      "section": "7",
+      "category": "endpoint",
+      "rule": "POST /advisories/{advisory_id}/exploited",
+      "details": "Caller: feed (requires Idempotency-Key). Body: {day}. Unknown advisory_id -> 404 not_found. Already flagged -> 409 already_exploited. Returns 200 {\"advisory\": {..., \"exploited_day\": <day>}}."
+    },
+    {
+      "id": "REQ-7.3",
+      "section": "7",
+      "category": "endpoint",
+      "rule": "GET /advisories/{advisory_id}",
+      "details": "Caller: ops. Unknown advisory_id -> 404 not_found. Returns 200 {\"advisory\": {advisory_id, package, ranges, severity, likelihood, published_day, exploited_day}}."
+    },
+    {
+      "id": "REQ-8.1",
+      "section": "8",
+      "category": "endpoint",
+      "rule": "POST /deployments/{deployment_id}/scans",
+      "details": "Caller: scanner (requires Idempotency-Key). Body: {day, packages: [{package, version}]}. Unknown deployment_id -> 404 not_found. Duplicate package in list -> 422 validation_failed. Unreleased (package, version) -> 409 unknown_release. Empty packages list is valid and clears running packages. Replaces all running packages, sets last_scan_day = day, opens/closes/updates exposures accordingly, and returns 200 {\"deployment\": {...}} with packages sorted by package name."
+    },
+    {
+      "id": "REQ-8.2",
+      "section": "8",
+      "category": "endpoint",
+      "rule": "GET /deployments/{deployment_id}",
+      "details": "Caller: team (own deployments only; others -> 404) or ops. Returns 200 {\"deployment\": {deployment_id, team_id, criticality, windows, packages, last_scan_day}}. packages is sorted by package name; last_scan_day is null before the first scan."
+    },
+    {
+      "id": "REQ-8.3",
+      "section": "8",
+      "category": "endpoint",
+      "rule": "POST /deployments/{deployment_id}/changes",
+      "details": "Caller: ops (requires Idempotency-Key). Body: {day} plus at least one of criticality (1..5) and windows (non-empty distinct 0..6); neither -> 422 validation_failed. Unknown deployment_id -> 404 not_found. Updates criticality/windows from day onward for record, weights, and subsequent plans, without changing fix_by of already-open exposures. Returns 200 {\"deployment\": {...}}."
+    },
+    {
+      "id": "REQ-9.1",
+      "section": "9",
+      "category": "domain",
+      "rule": "Exposure lifecycle and fix_by deadlines",
+      "details": "Exposure opens on day rule 2 starts to hold (via scan or advisory publication) and closes on the day it stops holding (via scan removing package or moving to non-affected version). Re-exposure after closing creates a new exposure with a new opened_day and fix_by. fix_by = opened_day + (7 if severity >= 90 else 30 if severity >= 70 else 90 if severity >= 40 else 180). exploited is true iff exploited_day is non-null. overdue is true iff highest_accepted_day > fix_by."
+    },
+    {
+      "id": "REQ-9.2",
+      "section": "9",
+      "category": "endpoint",
+      "rule": "GET /exposures listing, filtering, and pagination",
+      "details": "Caller: team (own deployments) or ops (all). Returns 200 {\"exposures\": [...], \"has_more\": bool} sorted by (deployment_id, advisory_id) character by character. Each item has {deployment_id, advisory_id, package, version, opened_day, fix_by, exploited, overdue}. Optional query params: deployment_id (unknown or other team's -> 404 not_found), limit (1..500, default 100; out of range/invalid -> 422 validation_failed), after (<deployment_id>/<advisory_id> matching two valid IDs joined by '/'; invalid -> 422 validation_failed)."
+    },
+    {
+      "id": "REQ-10.1",
+      "section": "10",
+      "category": "endpoint",
+      "rule": "POST /plans",
+      "details": "Caller: ops (requires Idempotency-Key). Body: {day, slots} where slots is integer 0..1000. Only one plan per day: requesting another plan for a day that already has one -> 409 already_planned. Returns 201 {\"plan\": {day, slots, upgrades: [{deployment_id, package, version}, ...]}} obeying REQ-1.3 and REQ-1.4. Does not change what deployments run."
+    },
+    {
+      "id": "REQ-11.1",
+      "section": "11",
+      "category": "domain",
+      "rule": "Exposure weight and GET /summary",
+      "details": "Weight on day d = criticality(d) * severity * (10 if exploited_day <= d else 1) * (5 if d > fix_by else 1). GET /summary (caller: ops) returns 200 {day, open_exposures, overdue, exploited_open, risk} evaluated at highest_accepted_day."
+    },
+    {
+      "id": "REQ-12.1",
+      "section": "12",
+      "category": "idempotency",
+      "rule": "Idempotency-Key requirement and replay/reuse semantics",
+      "details": "All 7 mutating non-_test POST endpoints require Idempotency-Key header of length 1..200 (missing/empty/>200 -> 422 validation_failed). Keys are scoped to caller identity (not token, surviving token rotation) and persist across container restarts. Same caller + same key + same path + same body replays the exact original status and body (including original 404/409/422 refusals) without side effects, checked before stale_time. Same caller + same key + different body or different path -> 409 idempotency_key_reuse."
+    },
+    {
+      "id": "REQ-13.1",
+      "section": "13",
+      "category": "state_transfer",
+      "rule": "GET /_test/export and POST /_test/import",
+      "details": "Unauthenticated. GET /_test/export returns a JSON document capturing full service state (teams, deployments, reset/rotated tokens, token history, releases, advisories, scans, changes, exposures, plans, highest_accepted_day, completed §12 idempotency responses). POST /_test/import restores full state and returns 204 so subsequent behavior matches the exporting instance. Invalid or foreign documents return 422 validation_failed and change nothing."
+    },
+    {
+      "id": "REQ-14.1",
+      "section": "14",
+      "category": "planning",
+      "rule": "Planning policy freedom and quarter loss",
+      "details": "The §14 policy is a valid baseline, not mandatory; implementations may choose any valid upgrade set satisfying REQ-1.3 and REQ-1.4 to minimize quarter loss."
+    }
+  ]
+}
