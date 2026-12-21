@@ -1,7 +1,7 @@
 """Parallel planner benchmark.
 
-    python stage-1/bench/bench.py screen              # quick subset, all families
-    python stage-1/bench/bench.py held NAME [NAME...] # held-out seeds, both profiles
+    python stage-2/bench/bench.py screen              # quick subset, all families
+    python stage-2/bench/bench.py held NAME [NAME...] # held-out seeds, both profiles
 
 Score is the harness's: 100 * (start_loss - loss) / start_loss against the starting policy.
 """
@@ -14,7 +14,7 @@ import statistics
 import time
 
 import sim
-from app.planner_lib.policy import Params
+from proto import Params
 from families import FAMILIES, family
 
 TUNING = list(range(100, 110))
@@ -25,7 +25,7 @@ HELD = list(range(5000, 5020))
 def planner_of(spec):
     """A family name, or a dict of `Params` fields to try."""
     if isinstance(spec, str):
-        return FAMILIES[spec]()
+        return family(FAMILIES[spec])
     return family(Params(**spec))
 
 
