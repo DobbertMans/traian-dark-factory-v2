@@ -1,10 +1,11 @@
 # Stage 2 Status — tester
 
 - **Stage:** Stage 2 (Track: `exposure`)
-- **Branch:** `seat/tester` (synced with `main @ 7a4773d216a11cce3786e1283abaed51554ab068` via `git merge --no-ff`)
+- **Branch:** `seat/tester` (synced with `main @ 885b794b78c17d5b71810901b22844660bbf6e3e` via `git merge --no-ff`)
 - **State:** Stage 2 black-box test suite (`stage-2/tests_blackbox/`) authored, self-audited against `stages/stage-2/requirements.json` (55 clauses), and ready for branch review
 - **Done:**
-  - Merged `origin/main` (`7a4773d216a11cce3786e1283abaed51554ab068`) containing consolidated `stages/stage-2/requirements.json` (55 clauses) via `git merge --no-ff`
+  - Merged `origin/main` (`885b794b78c17d5b71810901b22844660bbf6e3e`) containing consolidated `stages/stage-2/requirements.json` (55 clauses, including `REV-S2-018`/`022`/`025` spec alignments) via `git merge --no-ff`
+  - Fixed `crane_chain` in `test_04_stage2_ecosystems_yanks_freezes_dashboard.py` to `1.0~ < 1.0~rc1` and verified all pairwise comparisons for `wren_chain`, `heron_chain`, and `crane_chain` in `client.py`
   - Updated `stage-2/tests_blackbox/client.py` with exact spec-compliant version comparators and equivalence keys for `plain`, `wren`, `heron`, and `crane` (including Stage 2 `wren` numeric > alphanumeric pre-release precedence, `heron` epoch/padded-release/suffix order, `crane` alternating run order, and 64-char limit)
   - Updated `stage-2/tests_blackbox/run_blackbox.py` (added optional `--stage1-url` and `--stage1-export-file` flags alongside `--base-url` and `--restart-cmd`)
   - Updated `stage-2/tests_blackbox/seed_populated.py` to populate multi-ecosystem state across `plain`, `wren`, `heron`, and `crane` plus yanks, freezes, advisories, exploitations, scans, and plans
