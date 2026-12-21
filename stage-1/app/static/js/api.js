@@ -1,0 +1,63 @@
+// Client for the service's HTTP API (specification §§4-10).
+export class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const ADVICE = {
+  unauthenticated: "The token was not accepted. Check it and connect again.",
+  forbidden: "This token is not allowed to make that call. Connect with an operations or team token.",
+  not_found: "Nothing was found with that id. Check the spelling; a team only sees its own deployments.",
+  stale_time: "The day is earlier than the latest day the service has accepted. Use the current day or later.",
+  already_planned: "That day already has a plan. Choose another day.",
+  validation_failed: "The service rejected the input. Check the values and try again.",
+};
+
+export function describeError(error) {
+  if (!(error instanceof ApiError)) return "The console hit an unexpected error. Reload the page and try again.";
+  if (error.status === 0) return "Could not reach the service. Check that it is running, then try again.";
+  const advice = ADVICE[error.code] || "Try again in a moment.";
+  return `${advice} (${error.status} ${error.code}: ${error.message})`;
+}
+
+export function createApi(token) {
+  async function request(path, { method = "GET", body, headers = {} } = {}) {
+    const init = { method, headers: { ...headers }, cache: "no-store" };
+    if (token) init.headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    let response;
+    try {
+      response = await fetch(path, init);
+    } catch {
+      throw new ApiError(0, "network", "request failed");
+    }
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = (payload && payload.error) || {};
+      throw new ApiError(response.status, error.code || "error", error.message || response.statusText);
+    }
+    return payload;
+  }
+
+  return {
+    health: () => request("/health"),
+    summary: () => request("/summary"),
+    exposures: ({ deploymentId, limit, after } = {}) => {
+      const query = new URLSearchParams();
+      if (deploymentId) query.set("deployment_id", deploymentId);
+      if (limit) query.set("limit", String(limit));
+      if (after) query.set("after", after);
+      const suffix = query.toString();
+      return request(`/exposures${suffix ? `?${suffix}` : ""}`);
+    },
+    deployment: (id) => request(`/deployments/${encodeURIComponent(id)}`).then((r) => r.deployment),
+    advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
+    createPlan: (day, slots) => request("/plans", { method: "POST", body: { day, slots } }).then((r) => r.plan),
+  };
+}
