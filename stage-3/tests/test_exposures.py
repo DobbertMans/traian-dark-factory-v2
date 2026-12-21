@@ -24,7 +24,8 @@ def test_publish_and_flag_advisory(api):
 def test_release_twice(api):
     body = {"package": "libz", "version": "1.2.0", "day": 4}
     response = api.post("feed", "/releases", body)
-    assert (response.status_code, response.json()) == (201, {"release": {"ecosystem": "plain", **body}})
+    view = {"ecosystem": "plain", **body, "requires": []}
+    assert (response.status_code, response.json()) == (201, {"release": view})
     assert_error(api.post("feed", "/releases", {**body, "day": 9}), 409, "already_released")
     assert api.summary()["day"] == 4
 
@@ -64,7 +65,8 @@ def test_exposure_lifecycle(fleet):
     fleet.advisory("A1", fixed="1.10.0", day=1)
     assert fleet.exposures("t1") == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
-         "version": "1.0.0", "opened_day": 1, "fix_by": 31, "exploited": False, "overdue": False}]
+         "version": "1.0.0", "via": ["libz"], "opened_day": 1, "fix_by": 31, "exploited": False,
+         "overdue": False}]
     fleet.scan("d1", day=5, libz="1.2.0")  # still inside the range: the same exposure
     assert fleet.exposures("t1")[0]["version"] == "1.2.0"
     assert fleet.exposures("t1")[0]["opened_day"] == 1
