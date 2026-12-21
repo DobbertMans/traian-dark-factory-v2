@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import itertools
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -29,10 +29,9 @@ class Api:
 
     def __init__(self, http: TestClient) -> None:
         self.http = http
-        self._keys = itertools.count()
 
     def post(self, who, path, body, key=None, **kwargs):
-        headers = {"Authorization": f"Bearer tok-{who}", "Idempotency-Key": key or f"k{next(self._keys)}"}
+        headers = {"Authorization": f"Bearer tok-{who}", "Idempotency-Key": key or uuid.uuid4().hex}
         return self.http.post(path, json=body, headers=headers, **kwargs)
 
     def get(self, who, path, **params):
@@ -42,12 +41,15 @@ class Api:
         response = self.http.post("/_test/reset", json=RESET if body is None else body)
         assert response.status_code == 204, response.text
 
-    def release(self, package, version, day=0):
-        response = self.post("feed", "/releases", {"package": package, "version": version, "day": day})
+    def release(self, package, version, day=0, **ecosystem):
+        body = {**ecosystem, "package": package, "version": version, "day": day}
+        response = self.post("feed", "/releases", body)
         assert response.status_code == 201, response.text
 
-    def advisory(self, advisory_id, package="libz", introduced=None, fixed=None, severity=75, day=0):
+    def advisory(self, advisory_id, package="libz", introduced=None, fixed=None, severity=75, day=0,
+                 **ecosystem):
         body = {
+            **ecosystem,
             "advisory_id": advisory_id,
             "package": package,
             "ranges": [{"introduced": introduced, "fixed": fixed}],
@@ -59,11 +61,19 @@ class Api:
         assert response.status_code == 201, response.text
 
     def scan(self, deployment_id, day=0, **packages):
-        listed = [{"package": p, "version": v} for p, v in packages.items()]
+        return self.scan_list(deployment_id, [{"package": p, "version": v} for p, v in packages.items()], day)
+
+    def scan_list(self, deployment_id, listed, day=0):
         path = f"/deployments/{deployment_id}/scans"
         response = self.post("scanner", path, {"day": day, "packages": listed})
         assert response.status_code == 200, response.text
         return response.json()["deployment"]
+
+    def plan(self, day, slots):
+        response = self.post("ops", "/plans", {"day": day, "slots": slots})
+        assert response.status_code == 201, response.text
+        assert (response.json()["plan"]["day"], response.json()["plan"]["slots"]) == (day, slots)
+        return response.json()["plan"]["upgrades"]
 
     def exposures(self, who="ops", **params):
         response = self.get(who, "/exposures", **params)
