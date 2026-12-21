@@ -1,0 +1,65 @@
+{
+  "stage": "stage-1",
+  "track": "exposure",
+  "reviewed_commit": "706cf0819d40c3eaf4d5f3fcda371a3225030a85",
+  "decision": "ACCEPT",
+  "checks_run": [
+    {
+      "name": "official_isolated_harness",
+      "command": "python3 mandates/tools/check_stage.py --harness-dir /home/factory/starfield-buildathon-2026 --python /home/factory/starfield-buildathon-2026/.venv/bin/python --track exposure --repo /tmp/stage1_integrated_repo --stage 1 --mode isolated --out /tmp/stage1_isolated_out",
+      "exit_code": 0,
+      "summary": "stage 1: pass (8/8 passed, 0 failed, 0 errors, 0 leaks, 0 fabrications); stage 2: fail (log redacted); highest contiguous stage: 1; claimed stage: 1 on the shipped checks"
+    },
+    {
+      "name": "blackbox_suite_with_sigkill_restart",
+      "command": "python3 stage-1/tests_blackbox/run_blackbox.py --base-url http://127.0.0.1:18090 --restart-cmd \"docker kill s1-verify && docker start s1-verify\" -v",
+      "exit_code": 0,
+      "summary": "Ran 17 tests in 6.987s — OK (0 failed, 0 skipped; covers auth, RBAC, validation, check order, exposures, plans, risk/summary, idempotency, export/import, concurrency, and SIGKILL restart persistence)"
+    },
+    {
+      "name": "populated_parallel_probe",
+      "command": "python3 mandates/tools/crash_parallel_probe.py parallel --setup-cmd \"python3 stage-1/tests_blackbox/seed_populated.py --base-url http://127.0.0.1:18090\" --url http://127.0.0.1:18090/summary --extra-url \"http://127.0.0.1:18090/exposures?limit=100\" --extra-url http://127.0.0.1:18090/deployments/d-000 --header \"Authorization: Bearer tok-ops\" --requests 200 --concurrency 50 --timeout 2.0 --max-ms 1000 --p99-ms 1000",
+      "exit_code": 0,
+      "summary": "200/200 HTTP 200, error_count=0, elapsed=0.4s, p50=43.2ms, p95=74.87ms, p99=86.9ms, max=120.85ms (<= 1000ms limit)"
+    },
+    {
+      "name": "populated_sigkill_restart_probe",
+      "command": "python3 mandates/tools/crash_parallel_probe.py restart --health-url http://127.0.0.1:18090/health --state-url \"http://127.0.0.1:18090/exposures?limit=500\" --header \"Authorization: Bearer tok-ops\" --restart-cmd \"docker kill s1-verify && docker start s1-verify\" --wait-timeout 60",
+      "exit_code": 0,
+      "summary": "ok=true, state_preserved=true, recovery_ms=1684.08"
+    },
+    {
+      "name": "offline_network_none_smoke",
+      "command": "docker run --rm --network none stage1-integrated:706cf081 (GET /health & GET /ui)",
+      "exit_code": 0,
+      "summary": "OFFLINE_HEALTH: 200 OFFLINE_UI: 200"
+    },
+    {
+      "name": "benchmark_and_hygiene_verification",
+      "command": "git diff --stat 3504cf4771b15b623048a6ad69f44fb2734af0ce..706cf0819d40c3eaf4d5f3fcda371a3225030a85 -- stage-1/app/ && git ls-tree -r origin/main stage-1/ && grep RUN.md",
+      "exit_code": 0,
+      "summary": "Zero stage-1/app/ diff since bench results.json measured_at_commit 3504cf47 (held-out mean 60.22, worst 46.90, 0 violations vs 0.00 baseline; max-volume stress.py independently verified 0 violations, max 401.0ms); RUN.md matches stage-1/ and -e PORT=8080; zero symlinks, nested .git, or credentials"
+    }
+  ],
+  "ui_check": {
+    "status": "PASS",
+    "tool": "Playwright Chromium (stage-1/tests_ui/verify_ui.py)",
+    "viewports_tested": [
+      "375x812 (mobile, light & dark)",
+      "768x1024 (tablet, light & dark)",
+      "1440x900 (desktop, light & dark)"
+    ],
+    "console_errors": 0,
+    "page_errors": 0,
+    "failed_requests": 0,
+    "external_requests": 0,
+    "horizontal_overflow_px": 0,
+    "screenshots_verified": 78,
+    "summary": "All 6 viewport/theme combinations passed with real rendered data across Overview, Exposures, Deployments, Advisories, and Plans; /ui and /ui/static/* served offline with strict CSP and zero interference with Stage 1 HTTP API routes."
+  },
+  "issues": [],
+  "notes": [
+    "Stage 1 specification (§1) requires only the HTTP API; the additive /ui Operations Console passed full Playwright verification at 375px/768px/1440px in light and dark themes with zero impact on API routes or auth.",
+    "Stage 1 planner achieves 60.22 mean / 46.90 worst score on held-out seeds 5000-5019 (vs 0.00 §14 baseline) with 0 violations and deterministic single-pass latency well below the 1 s request timeout even at max §2 volume (87,282 open exposures)."
+  ]
+}
