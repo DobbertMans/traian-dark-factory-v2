@@ -108,16 +108,10 @@ export function createPlansView(root, ctx) {
     renderHistory();
   }
 
-  async function show() {
-    const session = ctx.session();
-    if (!permitted() || dayInput.value !== "") return;
-    try {
-      const summary = await session.api.summary();
-      ctx.setToday(summary.day);
-      if (ctx.session() === session && dayInput.value === "") dayInput.value = String(summary.day);
-    } catch {
-      // The day is only a convenience default; the form stays usable without it.
-    }
+  // The default comes from the day already read, so nothing arrives late over typing.
+  function show() {
+    const today = ctx.today();
+    if (permitted() && today !== null && dayInput.value === "") dayInput.value = String(today);
   }
 
   form.addEventListener("submit", async (event) => {

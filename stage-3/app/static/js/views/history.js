@@ -66,19 +66,12 @@ export function createHistoryView(root, ctx) {
     return { summary, open: all };
   }
 
-  async function show() {
-    const session = ctx.session();
-    if (!permitted() || toInput.value !== "") return;
-    try {
-      const summary = await session.api.summary();
-      ctx.setToday(summary.day);
-      if (ctx.session() === session && toInput.value === "") {
-        toInput.value = String(summary.day);
-        fromInput.value = String(Math.max(0, summary.day - 7));
-      }
-    } catch {
-      // The days are only convenient defaults; the form works without them.
-    }
+  // Defaults come from the day already read, so nothing arrives late over typing.
+  function show() {
+    const today = ctx.today();
+    if (!permitted() || today === null || fromInput.value !== "" || toInput.value !== "") return;
+    toInput.value = String(today);
+    fromInput.value = String(Math.max(0, today - 7));
   }
 
   form.addEventListener("submit", async (event) => {

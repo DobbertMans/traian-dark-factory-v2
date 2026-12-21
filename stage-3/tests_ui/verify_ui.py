@@ -137,7 +137,7 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         page.get_by_role("button", name="Compare days").click()
         expect(page.locator("#view-history")).to_contain_text("Opened in between")
         for asked in (1, 12):
-            expect(page.locator("#view-history thead")).to_contain_text(f"Day {asked}")
+            expect(page.locator("#view-history thead").first).to_contain_text(f"Day {asked}")
         shot("05a-history")
 
         tab("Exposures")

@@ -120,3 +120,6 @@ td .stack-s { justify-items: start; }
 
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s3); margin: 0; min-width: 0; }
 legend { font-size: var(--fs-s); font-weight: 600; }
+@media (min-width: 600px) and (max-width: 899px) {
+  .exposure-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
