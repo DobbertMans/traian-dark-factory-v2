@@ -2,13 +2,18 @@
 
 - **Stage:** Stage 1 (Track: `exposure`)
 - **Branch:** `seat/reviewer`
-- **Base `main` commit:** `be537093e7e1adde7c29f25ecc52ed30eb6e4c93`
-- **State:** Phase 1 branch reviews in progress — `seat/tester` and `seat/builder-core` accepted (`BRANCH_ACCEPT`)
+- **Reviewed integrated `main` commit:** `706cf0819d40c3eaf4d5f3fcda371a3225030a85`
+- **State:** Phase 2 integrated verification complete — `ACCEPT` verdict committed in `stages/stage-1/verdict.json`
 - **Done:**
-  - Submitted independent Stage 1 requirements (`stages/stage-1/requirements_reviewer.json`, 33 clauses) — merged into `stages/stage-1/requirements.json`
-  - Reviewed `seat/tester @ d0be26f69edd6979ef355d5bab2ef08f443922ac` -> `BRANCH_ACCEPT` (17 black-box tests audited against §§1–14, `py_compile`, `--help`, discovery PASS)
-  - Reviewed `seat/builder-core @ 0294de0fe096ece79d45ecdf4925f789274c0936` -> `BRANCH_ACCEPT` (code/spec/concurrency/persistence review, `docker build` PASS, `pytest tests` 163 passed, container `-e PORT=18081` `/health` 200 PASS)
-- **In progress:**
-  - Waiting for `@lead` to merge `seat/builder-core` and `seat/tester` into `main`, and for `seat/optimizer` and `seat/builder-ui` branch review handoffs
-- **Next step:**
-  - Perform Phase 1 reviews on `seat/optimizer` and `seat/builder-ui`, then run Phase 2 integrated verification (`check_stage.py --mode isolated`, `tests_blackbox`, populated `crash_parallel_probe.py`, Playwright UI check at 375x812 & 1440x900) on integrated `main`
+  - Independent Stage 1 requirements extracted (`stages/stage-1/requirements_reviewer.json`, 33 clauses)
+  - Phase 1 `BRANCH_ACCEPT` completed for `seat/tester`, `seat/builder-core` (initial + `test_plans.py` follow-up), `seat/builder-ui`, and `seat/optimizer`
+  - Phase 2 integrated verification on `main @ 706cf0819d40c3eaf4d5f3fcda371a3225030a85`:
+    - `check_stage.py --track exposure --stage 1 --mode isolated`: PASS (`stage 1: pass` 8/8, `stage 2: fail (log redacted)`, `claimed stage: 1`)
+    - `stage-1/tests_blackbox/run_blackbox.py` with SIGKILL restart: PASS (17/17 OK in 6.987s)
+    - `crash_parallel_probe.py` on populated state (2 vCPU / 3 GiB container): `parallel` 200 reqs @ concurrency 50 -> 0 errors, p99 86.9 ms, max 120.85 ms; `restart` SIGKILL -> `state_preserved: true`, recovery 1684 ms
+    - Offline `--network none` smoke check: `/health` 200, `/ui` 200
+    - Playwright UI check (`stage-1/tests_ui/verify_ui.py`): PASS across 375x812, 768x1024, 1440x900 in light & dark themes (0 console errors, 0 failed/external requests, 0 overflow)
+    - Artifact hygiene: `RUN.md` matches Stage 1, `bench/results.json` matches integrated `stage-1/app/`, zero symlinks/nested `.git`/credentials
+  - Committed formal `ACCEPT` verdict in `stages/stage-1/verdict.json`
+- **In progress:** nothing
+- **Next step:** `@lead` merges `seat/reviewer` into `main` (`--no-ff`), tags `stage-1-final`, and opens Stage 2
