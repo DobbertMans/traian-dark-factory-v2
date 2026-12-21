@@ -15,3 +15,11 @@ export function facts(entries) {
   return el("dl", { class: "facts" }, entries.map(([term, value]) =>
     el("div", {}, el("dt", {}, term), el("dd", {}, value))));
 }
+
+export function ecosystemBadge(record) {
+  return el("span", { class: "badge eco" }, record.ecosystem || "plain");
+}
+
+export function packageLabel(record) {
+  return el("span", { class: "package" }, ecosystemBadge(record), " ", record.package);
+}

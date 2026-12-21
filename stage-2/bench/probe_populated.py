@@ -1,6 +1,6 @@
 """Read latency under load on a populated largest quarter, while plans are being made.
 
-    python stage-1/bench/probe_populated.py
+    python stage-2/bench/probe_populated.py
 
 Plays 120 days of a largest-size quarter into the service, runs
 `mandates/tools/crash_parallel_probe.py` on its reads, and meanwhile keeps asking for plans.
@@ -19,7 +19,7 @@ import time
 import httpx
 
 import sim  # noqa: F401  (puts the harness on the path)
-import world_1
+import world_2
 from http_check import STAGE, free_port
 
 PROBE = STAGE.parent / "mandates/tools/crash_parallel_probe.py"
@@ -39,8 +39,8 @@ def main() -> None:
                         break
                 except httpx.TransportError:
                     time.sleep(0.1)
-            service = world_1.Http(base)
-            world = world_1.World(world_1.make_quarter(5000, **world_1.largest()), service)
+            service = world_2.Http(base)
+            world = world_2.World(world_2.make_quarter(5000, **world_2.largest()), service)
             while world.day < 120:
                 world.step()
             stop, plans = threading.Event(), []

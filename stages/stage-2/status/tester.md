@@ -1,14 +1,19 @@
 # Stage 2 Status — tester
 
 - **Stage:** Stage 2 (Track: `exposure`)
-- **Branch:** `seat/tester` (synced with `main @ 880ab7d6c2ff0dfea9745f174db8075fb51af2e9` via `git merge --no-ff`)
-- **State:** Stage 2 independent requirements extracted (`stages/stage-2/requirements_tester.json`, 21 requirements)
+- **Branch:** `seat/tester` (synced with `main @ a7802ee` via `git merge --no-ff`)
+- **State:** Stage 2 black-box test suite (`stage-2/tests_blackbox/`) authored, self-audited against `stages/stage-2/requirements.json` (55 clauses), and ready for branch review
 - **Done:**
-  - Merged `origin/main` (`880ab7d6c2ff0dfea9745f174db8075fb51af2e9`) via `git merge --no-ff`
-  - Read Stage 2 specification verbatim (Ecosystems, Versions `plain`/`wren`/`heron`/`crane`, Plans shared slots, `POST /yanks`, `POST /freezes`, Stage-1→Stage-2 `POST /_test/import`, `GET /dashboard`, Starting Policy)
-  - Authored `stages/stage-2/requirements_tester.json` (21 requirements covering all Stage 2 rules, edge cases, version comparisons, endpoints, upgrade/transfer, persistence, and dashboard contracts)
+  - Merged `origin/main` (`a7802ee`) via `git merge --no-ff`
+  - Fixed `crane_chain` (`1.0~~ < 1.0~ < 1.0~rc1`) in `test_04_stage2_ecosystems_yanks_freezes_dashboard.py` and fixed monotonic day (`day: 6`), rotated token (`tok-t1-rot`), and non-yanked `heron hpkg 3.0` release in `test_03_idempotency_transfer_concurrency_restart.py` (`test_state_transfer_export_import`)
+  - Updated `stage-2/tests_blackbox/client.py` with exact spec-compliant version comparators and equivalence keys for `plain`, `wren`, `heron`, and `crane` (including Stage 2 `wren` numeric > alphanumeric pre-release precedence, `heron` epoch/padded-release/suffix order, `crane` alternating run order, and 64-char limit)
+  - Updated `stage-2/tests_blackbox/run_blackbox.py` (added optional `--stage1-url` and `--stage1-export-file` flags alongside `--base-url` and `--restart-cmd`)
+  - Updated `stage-2/tests_blackbox/seed_populated.py` to populate multi-ecosystem state across `plain`, `wren`, `heron`, and `crane` plus yanks, freezes, advisories, exploitations, scans, and plans
+  - Updated `test_01_contract_auth_validation.py`, `test_02_domain_exposures_plans_risk.py`, and `test_03_idempotency_transfer_concurrency_restart.py` for Stage 2 contracts (all 9 mutating endpoints for §12 idempotency, `ecosystem` fields, Stage-1→Stage-2 import & exact pre-export replay, `crash_parallel_probe.py` populated `parallel` with `max-ms 1000` / `p99-ms 1000` and `restart` SIGKILL persistence including yanks & freezes)
+  - Added `test_04_stage2_ecosystems_yanks_freezes_dashboard.py` covering ecosystem isolation/ordering/filtering, all 4 version schemes/equivalence/raw-text preservation, `POST /yanks`, `POST /freezes`, shared-slot plans (Rules 3 & 4), and `GET /dashboard` auth-free local assets & optional live Playwright DOM verification
+  - Self-audited every assertion against Stage 1 & Stage 2 specs and `stages/stage-2/requirements.json` (corrected `wren` numeric > alphanumeric chain order and non-prescriptive `<select>` option ordering)
 - **In progress:**
-  - Handing off `stages/stage-2/requirements_tester.json` to `@reviewer` and `@lead` for consolidation into `stages/stage-2/requirements.json`
+  - Branch review by `@reviewer` on `seat/tester` (awaiting Stage 2 runnable service to execute live suite)
 - **Next:**
-  - Author comprehensive Stage 2 black-box test suite under `stage-2/tests_blackbox/` once `stages/stage-2/requirements.json` is merged (or in parallel against spec clauses, including Stage 1 regressions, all 4 ecosystems, yanks, freezes, shared-slot plans, Stage-1→Stage-2 state transfer, populated concurrency/SIGKILL restart via `crash_parallel_probe.py`, and `/dashboard` black-box checks)
+  - `@reviewer` review `seat/tester` against `stages/stage-2/requirements.json`; once Stage 2 runnable service is up, run `python3 stage-2/tests_blackbox/run_blackbox.py --base-url <URL> --restart-cmd <CMD> -v` (and optionally `--stage1-url <STAGE1_URL>` for live Stage-1→Stage-2 transfer)
 - **Last commit:** pending commit on `seat/tester`

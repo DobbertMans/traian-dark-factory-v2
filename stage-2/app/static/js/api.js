@@ -9,12 +9,14 @@ export class ApiError extends Error {
 
 const ADVICE = {
   unauthenticated: "The token was not accepted. Check it and connect again.",
-  forbidden: "This token is not allowed to make that call. Connect with an operations or team token.",
+  forbidden: "This token is not allowed to make that call.",
   not_found: "Nothing was found with that id. Check the spelling; a team only sees its own deployments.",
   stale_time: "The day is earlier than the latest day the service has accepted. Use the current day or later.",
   already_planned: "That day already has a plan. Choose another day.",
   idempotency_key_reuse: "This request clashed with an earlier one. Submit it again.",
   validation_failed: "The service rejected the input. Check the values and try again.",
+  unknown_release: "That version has not been released. Check the ecosystem, package and version.",
+  already_yanked: "That release is already yanked, so no plan will upgrade to it.",
 };
 
 export function describeError(error) {
@@ -36,10 +38,10 @@ export const isUnconfirmed = (error) => error instanceof ApiError && (error.stat
 
 // Follows the `after` cursor (§9) through every page, handing each to `onPage`.
 // The page cap only guards against a cursor that never ends.
-export async function eachExposurePage(api, { deploymentId } = {}, onPage, maxPages = 400) {
+export async function eachExposurePage(api, { deploymentId, ecosystem } = {}, onPage, maxPages = 400) {
   let after = null;
   for (let page = 0; page < maxPages; page += 1) {
-    const result = await api.exposures({ deploymentId, limit: 500, after });
+    const result = await api.exposures({ deploymentId, ecosystem, limit: 500, after });
     const last = result.exposures[result.exposures.length - 1];
     const more = result.has_more && Boolean(last);
     if (onPage(result.exposures) === false) return false;
@@ -54,6 +56,8 @@ export async function allExposures(api, filter) {
   const complete = await eachExposurePage(api, filter, (rows) => { all.push(...rows); });
   return { all, complete };
 }
+
+export const isAuthError = (error) => error instanceof ApiError && (error.status === 401 || error.status === 403);
 
 export function createApi(token) {
   async function request(path, { method = "GET", body, headers = {} } = {}) {
@@ -80,9 +84,10 @@ export function createApi(token) {
   return {
     health: () => request("/health"),
     summary: () => request("/summary"),
-    exposures: ({ deploymentId, limit, after } = {}) => {
+    exposures: ({ deploymentId, ecosystem, limit, after } = {}) => {
       const query = new URLSearchParams();
       if (deploymentId) query.set("deployment_id", deploymentId);
+      if (ecosystem) query.set("ecosystem", ecosystem);
       if (limit) query.set("limit", String(limit));
       if (after) query.set("after", after);
       const suffix = query.toString();
@@ -90,6 +95,10 @@ export function createApi(token) {
     },
     deployment: (id) => request(`/deployments/${encodeURIComponent(id)}`).then((r) => r.deployment),
     advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
+    freeze: (body, key) =>
+      request("/freezes", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.freeze),
+    yank: (body, key) =>
+      request("/yanks", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.yank),
     createPlan: (day, slots, key) =>
       request("/plans", { method: "POST", body: { day, slots }, headers: { "Idempotency-Key": key } }).then((r) => r.plan),
   };
