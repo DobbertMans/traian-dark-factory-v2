@@ -1,7 +1,11 @@
 # Stage 2 Status — optimizer
 
-- **State:** started; waiting for spec part 5 and builder-core's Stage 2 bootstrap
-- **Done:** merged `main @ 880ab7d` (stage-2 copy); read `challenges/exposure/test/world_2.py`; asked builder-core for the Stage 2 planner contract
-- **Planner changes the spec needs:** packages keyed by ecosystem; per-ecosystem version order; yanked releases and frozen deployments excluded; non-plain upgrades of one (package, version) share a slot; slots are about half of Stage 1's in the harness
-- **Next:** shared-slot planner and Stage 2 bench on top of the bootstrap
-- **Harness files read:** Stage 1 `world_1.py`, `held.py`; Stage 2 `world_2.py`. Nothing from stages 3–4, not the held-quarter key
+- **State:** handed off for review; no module commits while it is under review
+- **Done:**
+  - `stage-2/app/planner.py` + `planner_lib/{model,policy}.py`: shared-slot planner with yanks and freezes, starting policy as fallback (`starting.py` is builder-core's, unchanged)
+  - `stage-2/bench/` + `results.json`; held-out mean 64.98, worst 41.19 against the starting policy, 0 violations
+  - Code commit measured: `95748a1a799d6ec7cbfd878d25dfc4d9da1f3d90`
+- **In progress:** nothing
+- **Next:** fix any reviewer rejection; re-run the bench if another seat lands a late backend change
+- **Note:** `d8ba0aee` on this branch is broken (undefined name); fixed in `95748a1`. The unit tests did not catch it because `plan_day` falls back to the starting policy
+- **Harness files read:** `world_1.py`, `world_2.py`, `held.py` only
