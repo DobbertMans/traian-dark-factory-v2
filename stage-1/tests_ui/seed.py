@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.request
+import uuid
 
 OPS, FEED, SCANNER, TEAM = "ui-ops-token", "ui-feed-token", "ui-scanner-token", "ui-team-token"
 PACKAGES = ["libz", "openssl", "web-server", "queue-client", "image-codec-with-a-very-long-package-name"]
@@ -17,6 +18,7 @@ def call(base: str, path: str, body: dict, token: str | None = None) -> None:
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+        headers["Idempotency-Key"] = uuid.uuid4().hex  # required by spec §12
     request = urllib.request.Request(base + path, json.dumps(body).encode(), headers, method="POST")
     with urllib.request.urlopen(request, timeout=10) as response:
         response.read()

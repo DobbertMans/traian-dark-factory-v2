@@ -1,4 +1,4 @@
-import { describeError } from "../api.js";
+import { describeError, isUnconfirmed, newRequestKey } from "../api.js";
 import { idButton } from "../components.js";
 import { day, formulaText, inRanges, num, weigh } from "../domain.js";
 import { el, field, notice, replace, skeleton, table, whileBusy } from "../dom.js";
@@ -46,7 +46,8 @@ function inspector(ctx, upgrade) {
 }
 
 export function createPlansView(root, ctx) {
-  const state = { history: [] };
+  // `pending` remembers a plan request whose answer never arrived (§12).
+  const state = { history: [], pending: null };
   const dayInput = el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
   const slotsInput = el("input", { type: "number", min: "0", max: "1000", step: "1", inputmode: "numeric" });
   const submit = el("button", { type: "submit", class: "btn btn-primary" }, "Create plan");
@@ -91,6 +92,7 @@ export function createPlansView(root, ctx) {
 
   function reset() {
     state.history = [];
+    state.pending = null;
     submit.disabled = !permitted();
     dayInput.value = "";
     slotsInput.value = "";
@@ -127,15 +129,25 @@ export function createPlansView(root, ctx) {
     }
     await whileBusy(submit, async () => {
       replace(result, skeleton(4));
+      const [planDay, slots] = values;
+      const repeat = state.pending && state.pending.day === planDay && state.pending.slots === slots;
+      const attempt = repeat ? state.pending : { day: planDay, slots, key: newRequestKey() };
+      state.pending = attempt;
       try {
-        const plan = await session.api.createPlan(values[0], values[1]);
+        const plan = await session.api.createPlan(planDay, slots, attempt.key);
         if (ctx.session() !== session) return;
+        state.pending = null;
         ctx.setToday(Math.max(ctx.today() ?? 0, plan.day));
         state.history.unshift(plan);
         renderPlan(plan);
         renderHistory();
       } catch (error) {
-        if (ctx.session() === session) replace(result, notice(describeError(error), "error"));
+        if (ctx.session() !== session) return;
+        const unconfirmed = isUnconfirmed(error);
+        if (!unconfirmed) state.pending = null;
+        replace(result, notice(describeError(error), "error"), unconfirmed
+          ? notice("The plan may or may not have been created. Press Create plan again with the same values: it will not create a second one.", "info")
+          : null);
       }
     });
   });

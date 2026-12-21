@@ -95,6 +95,21 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         tab("Plans")
         page.get_by_label("Day", exact=True).fill("14")
         page.get_by_label("Upgrade slots").fill("6")
+        keys: list[str] = []
+
+        def lose_answer(route):
+            keys.append(route.request.headers.get("idempotency-key", ""))
+            if len(keys) == 1:
+                route.fulfill(status=503, content_type="application/json",
+                              body='{"error": {"code": "unavailable", "message": "simulated"}}')
+            else:
+                route.continue_()
+
+        expected_status.add(503)
+        page.route("**/plans", lose_answer)
+        page.get_by_role("button", name="Create plan").click()
+        expect(page.locator("#view-plans")).to_contain_text("may or may not have been created")
+        shot("07a-plan-unconfirmed")
         page.get_by_role("button", name="Create plan").click()
         expect(page.locator("#view-plans")).to_contain_text("Plan for day 14")
         inspect = page.get_by_role("button", name="Inspect upgrade").first
@@ -102,6 +117,10 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
             inspect.click()
             expect(page.locator("#view-plans")).to_contain_text("Closes")
         shot("07-plan")
+        if len(keys) != 2 or not keys[0] or keys[0] != keys[1]:
+            problems.append(f"plan retry did not reuse its Idempotency-Key: {keys}")
+        page.unroute("**/plans")
+        expected_status.discard(503)
 
         expected_status.add(409)
         page.get_by_role("button", name="Create plan").click()

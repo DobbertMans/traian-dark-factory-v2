@@ -13,6 +13,7 @@ const ADVICE = {
   not_found: "Nothing was found with that id. Check the spelling; a team only sees its own deployments.",
   stale_time: "The day is earlier than the latest day the service has accepted. Use the current day or later.",
   already_planned: "That day already has a plan. Choose another day.",
+  idempotency_key_reuse: "This request clashed with an earlier one. Submit it again.",
   validation_failed: "The service rejected the input. Check the values and try again.",
 };
 
@@ -22,6 +23,16 @@ export function describeError(error) {
   const advice = ADVICE[error.code] || "Try again in a moment.";
   return `${advice} (${error.status} ${error.code}: ${error.message})`;
 }
+
+// A key for one intended change (§12). getRandomValues, unlike randomUUID,
+// also works when the console is served over plain HTTP from another host.
+export function newRequestKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `ui-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// True when the outcome is unknown, so a repeat must reuse the same key.
+export const isUnconfirmed = (error) => error instanceof ApiError && (error.status === 0 || error.status >= 500);
 
 export function createApi(token) {
   async function request(path, { method = "GET", body, headers = {} } = {}) {
@@ -58,6 +69,7 @@ export function createApi(token) {
     },
     deployment: (id) => request(`/deployments/${encodeURIComponent(id)}`).then((r) => r.deployment),
     advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
-    createPlan: (day, slots) => request("/plans", { method: "POST", body: { day, slots } }).then((r) => r.plan),
+    createPlan: (day, slots, key) =>
+      request("/plans", { method: "POST", body: { day, slots }, headers: { "Idempotency-Key": key } }).then((r) => r.plan),
   };
 }
