@@ -1,14 +1,32 @@
-"""Black-box HTTP client and pure specification helpers for Stage 1 Exposure tests."""
+"""Black-box HTTP client and pure specification helpers for Stage 2 Exposure tests."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
 from typing import Any
+
+
+ECOSYSTEMS = ("plain", "wren", "heron", "crane")
+
+_NUM_RE = re.compile(r"^(?:0|[1-9][0-9]{0,8})$")
+_PLAIN_RE = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")
+_WREN_CORE_RE = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")
+_WREN_IDENT_RE = re.compile(r"^[0-9A-Za-z-]+$")
+_WREN_DIGITS_RE = re.compile(r"^[0-9]+$")
+_HERON_RE = re.compile(
+    r"^(?:(0|[1-9][0-9]{0,8})!)?"
+    r"((?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){0,4})"
+    r"(?:(\.dev|a|b|rc|\.post)(0|[1-9][0-9]{0,8}))?$"
+)
+_CRANE_PART_RE = re.compile(r"^[0-9A-Za-z.+~]+$")
+_CRANE_LONG_DIGITS_RE = re.compile(r"[0-9]{10}")
+_CRANE_TOKEN_RE = re.compile(r"([^0-9]*)([0-9]*)")
 
 
 def get_base_url() -> str:
@@ -24,6 +42,16 @@ def get_base_url() -> str:
 def get_restart_cmd() -> str | None:
     cmd = os.environ.get("BLACKBOX_RESTART_CMD", "").strip()
     return cmd or None
+
+
+def get_stage1_url() -> str | None:
+    url = os.environ.get("BLACKBOX_STAGE1_URL", "").strip()
+    return url.rstrip("/") if url else None
+
+
+def get_stage1_export_file() -> str | None:
+    path = os.environ.get("BLACKBOX_STAGE1_EXPORT_FILE", "").strip()
+    return path or None
 
 
 @dataclass
@@ -108,26 +136,220 @@ def new_key(prefix: str = "k") -> str:
     return f"{prefix}-{uuid.uuid4().hex}"
 
 
+def _parse_plain(v: str) -> tuple[int, int, int]:
+    m = _PLAIN_RE.match(v)
+    if not m:
+        raise ValueError(f"Invalid plain version: {v!r}")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _parse_wren(v: str) -> tuple[tuple[int, int, int], int, tuple[tuple[int, int | str], ...]]:
+    core_and_pre, sep_build, build = v.partition("+")
+    if sep_build:
+        if not build:
+            raise ValueError(f"Invalid wren build metadata: {v!r}")
+        for ident in build.split("."):
+            if not ident or not _WREN_IDENT_RE.match(ident):
+                raise ValueError(f"Invalid wren build identifier: {v!r}")
+
+    core_str, sep_pre, pre = core_and_pre.partition("-")
+    m = _WREN_CORE_RE.match(core_str)
+    if not m:
+        raise ValueError(f"Invalid wren core version: {v!r}")
+    core = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+    if not sep_pre:
+        # No pre-release is newer than any pre-release
+        return (core, 1, ())
+
+    if not pre:
+        raise ValueError(f"Invalid wren pre-release: {v!r}")
+    parsed_pre: list[tuple[int, int | str]] = []
+    for ident in pre.split("."):
+        if not ident or not _WREN_IDENT_RE.match(ident):
+            raise ValueError(f"Invalid wren pre-release identifier: {v!r}")
+        if _WREN_DIGITS_RE.match(ident):
+            if not _NUM_RE.match(ident):
+                raise ValueError(f"Invalid wren numeric pre-release identifier: {v!r}")
+            # Numeric is NEWER than alphanumeric in Stage 2 wren spec
+            parsed_pre.append((1, int(ident)))
+        else:
+            parsed_pre.append((0, ident))
+    return (core, 0, tuple(parsed_pre))
+
+
+_HERON_SUFFIX_RANK = {
+    ".dev": 0,
+    "a": 1,
+    "b": 2,
+    "rc": 3,
+    None: 4,
+    ".post": 5,
+}
+
+
+def _parse_heron(v: str) -> tuple[int, tuple[int, ...], int, int]:
+    m = _HERON_RE.match(v)
+    if not m:
+        raise ValueError(f"Invalid heron version: {v!r}")
+    epoch = int(m.group(1)) if m.group(1) is not None else 0
+    rel_parts = [int(x) for x in m.group(2).split(".")]
+    while len(rel_parts) < 5:
+        rel_parts.append(0)
+    suf_kind = m.group(3)
+    suf_num = int(m.group(4)) if m.group(4) is not None else 0
+    return (epoch, tuple(rel_parts), _HERON_SUFFIX_RANK[suf_kind], suf_num)
+
+
+def _crane_nondigit_key(s: str) -> tuple[tuple[int, int], ...]:
+    # '~' < end-of-run < letters < '.' < '+'
+    res: list[tuple[int, int]] = []
+    for ch in s:
+        if ch == "~":
+            res.append((0, 0))
+        elif ch == ".":
+            res.append((3, 0))
+        elif ch == "+":
+            res.append((4, 0))
+        else:
+            res.append((2, ord(ch)))
+    return tuple(res)
+
+
+def _crane_part_cmp(a: str, b: str) -> int:
+    ia = 0
+    ib = 0
+    la = len(a)
+    lb = len(b)
+    while ia < la or ib < lb:
+        ma = _CRANE_TOKEN_RE.match(a, ia)
+        mb = _CRANE_TOKEN_RE.match(b, ib)
+        assert ma is not None and mb is not None
+        na, da = ma.group(1), ma.group(2)
+        nb, db = mb.group(1), mb.group(2)
+        ia = ma.end()
+        ib = mb.end()
+
+        if na != nb:
+            # Compare char by char with end-of-run rank 1
+            for k in range(max(len(na), len(nb))):
+                ca = (
+                    (1, 0)
+                    if k >= len(na)
+                    else (0, 0) if na[k] == "~" else (3, 0) if na[k] == "." else (4, 0) if na[k] == "+" else (2, ord(na[k]))
+                )
+                cb = (
+                    (1, 0)
+                    if k >= len(nb)
+                    else (0, 0) if nb[k] == "~" else (3, 0) if nb[k] == "." else (4, 0) if nb[k] == "+" else (2, ord(nb[k]))
+                )
+                if ca != cb:
+                    return -1 if ca < cb else 1
+
+        va = int(da) if da else 0
+        vb = int(db) if db else 0
+        if va != vb:
+            return -1 if va < vb else 1
+    return 0
+
+
+def _parse_crane(v: str) -> tuple[int, str, str]:
+    if ":" in v:
+        epoch_str, sep, rest = v.partition(":")
+        if not _NUM_RE.match(epoch_str) or not rest or ":" in rest:
+            raise ValueError(f"Invalid crane epoch: {v!r}")
+        epoch = int(epoch_str)
+    else:
+        epoch = 0
+        rest = v
+
+    if "-" in rest:
+        upstream, _, revision = rest.partition("-")
+        if "-" in revision or not revision:
+            raise ValueError(f"Invalid crane revision: {v!r}")
+    else:
+        upstream = rest
+        revision = "0"
+
+    if not upstream or not upstream[0].isdigit():
+        raise ValueError(f"Invalid crane upstream: {v!r}")
+    if not _CRANE_PART_RE.match(upstream) or not _CRANE_PART_RE.match(revision):
+        raise ValueError(f"Invalid crane characters: {v!r}")
+    if _CRANE_LONG_DIGITS_RE.search(upstream) or _CRANE_LONG_DIGITS_RE.search(revision):
+        raise ValueError(f"Crane digit run > 9 digits: {v!r}")
+    return (epoch, upstream, revision)
+
+
+def compare_versions(ecosystem: str, v1: str, v2: str) -> int:
+    if len(v1) > 64 or len(v2) > 64:
+        raise ValueError("Version length > 64")
+    if ecosystem == "plain":
+        k1, k2 = _parse_plain(v1), _parse_plain(v2)
+        return -1 if k1 < k2 else (1 if k1 > k2 else 0)
+    if ecosystem == "wren":
+        k1, k2 = _parse_wren(v1), _parse_wren(v2)
+        return -1 if k1 < k2 else (1 if k1 > k2 else 0)
+    if ecosystem == "heron":
+        k1, k2 = _parse_heron(v1), _parse_heron(v2)
+        return -1 if k1 < k2 else (1 if k1 > k2 else 0)
+    if ecosystem == "crane":
+        e1, u1, r1 = _parse_crane(v1)
+        e2, u2, r2 = _parse_crane(v2)
+        if e1 != e2:
+            return -1 if e1 < e2 else 1
+        uc = _crane_part_cmp(u1, u2)
+        if uc != 0:
+            return uc
+        return _crane_part_cmp(r1, r2)
+    raise ValueError(f"Unknown ecosystem: {ecosystem!r}")
+
+
+def canonical_version_key(ecosystem: str, v: str) -> Any:
+    """Hashable canonical equivalence key for shared-slot accounting."""
+    if len(v) > 64:
+        raise ValueError("Version length > 64")
+    if ecosystem == "plain":
+        return _parse_plain(v)
+    if ecosystem == "wren":
+        return _parse_wren(v)
+    if ecosystem == "heron":
+        return _parse_heron(v)
+    if ecosystem == "crane":
+        epoch, upstream, revision = _parse_crane(v)
+        def _part_key(p: str) -> tuple[tuple[tuple[tuple[int, int], ...], int], ...]:
+            items = []
+            i = 0
+            while i < len(p):
+                m = _CRANE_TOKEN_RE.match(p, i)
+                assert m is not None
+                nd, dg = m.group(1), m.group(2)
+                i = m.end()
+                items.append((_crane_nondigit_key(nd), int(dg) if dg else 0))
+            while items and items[-1] == ((), 0):
+                items.pop()
+            return tuple(items)
+        return (epoch, _part_key(upstream), _part_key(revision))
+    raise ValueError(f"Unknown ecosystem: {ecosystem!r}")
+
+
 def parse_version(v: str) -> tuple[int, int, int]:
-    parts = v.split(".")
-    if len(parts) != 3:
-        raise ValueError(f"Invalid version: {v!r}")
-    return (int(parts[0]), int(parts[1]), int(parts[2]))
+    return _parse_plain(v)
 
 
-def version_in_range(v: str, rng: dict[str, str | None]) -> bool:
-    vt = parse_version(v)
+def version_in_range(v: str, rng: dict[str, str | None], ecosystem: str = "plain") -> bool:
     intro = rng["introduced"]
     fixed = rng["fixed"]
-    if intro is not None and vt < parse_version(intro):
+    if intro is not None and compare_versions(ecosystem, v, intro) < 0:
         return False
-    if fixed is not None and vt >= parse_version(fixed):
+    if fixed is not None and compare_versions(ecosystem, v, fixed) >= 0:
         return False
     return True
 
 
-def version_in_ranges(v: str, ranges: list[dict[str, str | None]]) -> bool:
-    return any(version_in_range(v, r) for r in ranges)
+def version_in_ranges(
+    v: str, ranges: list[dict[str, str | None]], ecosystem: str = "plain"
+) -> bool:
+    return any(version_in_range(v, r, ecosystem=ecosystem) for r in ranges)
 
 
 def expected_fix_by(opened_day: int, severity: int) -> int:

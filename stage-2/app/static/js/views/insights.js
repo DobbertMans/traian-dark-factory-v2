@@ -1,5 +1,5 @@
 import { describeError, eachExposurePage } from "../api.js";
-import { badges, idButton } from "../components.js";
+import { badges, ecosystemBadge, idButton } from "../components.js";
 import { day, num } from "../domain.js";
 import { el, notice, replace, skeleton, table, whileBusy } from "../dom.js";
 
@@ -17,11 +17,6 @@ function createTally() {
   return tally;
 }
 
-function stat(term, value, hint, lead = false) {
-  return el("div", { class: lead ? "card stat lead" : "card stat" },
-    el("dt", {}, term), el("dd", {}, value), el("dd", { class: "hint" }, hint));
-}
-
 function ranked(counts, onOpen) {
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 8);
   const max = top.length ? top[0][1] : 1;
@@ -31,7 +26,7 @@ function ranked(counts, onOpen) {
     el("span", { class: "num" }, `${num(count)} open`))));
 }
 
-export function createOverviewView(root, ctx) {
+export function createInsightsView(root, ctx) {
   const refresh = el("button", { type: "button", class: "btn", onclick: () => load() }, "Refresh");
   const result = el("div", { class: "stack result", "aria-live": "polite" });
   replace(root, el("div", { class: "stack" }, el("div", { class: "row" }, refresh), result));
@@ -40,17 +35,8 @@ export function createOverviewView(root, ctx) {
     const session = ctx.session();
     refresh.disabled = !session || session.role !== "ops";
     replace(result, notice(ctx.session()
-      ? "The fleet summary is available to operations tokens. Use the Exposures view for your team's deployments."
-      : "Connect with a token to see risk, open and overdue exposures, and what needs attention first."));
-  }
-
-  function renderStats(summary) {
-    return el("dl", { class: "stats", id: "summary-stats" },
-      stat("Fleet risk", num(summary.risk), "Sum of open exposure weights", true),
-      stat("Open exposures", num(summary.open_exposures), "Deployment and advisory pairs"),
-      stat("Overdue", num(summary.overdue), "Past their fix-by day"),
-      stat("Exploited", num(summary.exploited_open), "Open and flagged exploited"),
-      stat("As of", day(summary.day), "Latest day accepted"));
+      ? "Insights cover the whole fleet, so they need the operations token."
+      : "Open the dashboard with the operations token to see what needs attention first."));
   }
 
   function renderLists(today, tally, complete) {
@@ -63,7 +49,7 @@ export function createOverviewView(root, ctx) {
           ? table(`Overdue or exploited: overdue first, then earliest fix-by. ${basis}`, [
             { label: "Deployment", render: (e) => idButton(e.deployment_id, `Open deployment ${e.deployment_id}`, ctx.openDeployment) },
             { label: "Advisory", render: (e) => idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) },
-            { label: "Package", render: (e) => `${e.package} ${e.version}` },
+            { label: "Package", render: (e) => el("span", {}, ecosystemBadge(e), ` ${e.package} ${e.version}`) },
             { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
             { label: "Status", render: (e) => badges(e, today) },
           ], tally.urgent)
@@ -82,13 +68,13 @@ export function createOverviewView(root, ctx) {
     }
     await whileBusy(refresh, async () => {
       const current = () => ctx.session() === session;
-      if (!result.querySelector(".stats")) replace(result, skeleton(6));
+      if (!result.querySelector(".split")) replace(result, skeleton(6));
       try {
         const summary = await session.api.summary();
         if (!current()) return;
         ctx.setToday(summary.day);
         const progress = el("p", { class: "notice", role: "status" }, "Reading open exposures…");
-        replace(result, renderStats(summary), progress, skeleton(6));
+        replace(result, progress, skeleton(6));
         const tally = createTally();
         const complete = await eachExposurePage(session.api, {}, (rows) => {
           if (!current()) return false;
@@ -96,7 +82,7 @@ export function createOverviewView(root, ctx) {
           progress.textContent = `Reading open exposures… ${num(tally.scanned)} of ${num(summary.open_exposures)}`;
           return true;
         });
-        if (current()) replace(result, renderStats(summary), renderLists(summary.day, tally, complete));
+        if (current()) replace(result, renderLists(summary.day, tally, complete));
       } catch (error) {
         if (current()) replace(result, notice(describeError(error), "error"));
       }

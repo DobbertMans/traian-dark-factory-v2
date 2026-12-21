@@ -8,7 +8,15 @@ import subprocess
 import sys
 import unittest
 
-from client import ExposureClient, get_base_url, get_restart_cmd, new_key, standard_reset_payload
+from client import (
+    ExposureClient,
+    get_base_url,
+    get_restart_cmd,
+    get_stage1_export_file,
+    get_stage1_url,
+    new_key,
+    standard_reset_payload,
+)
 from test_01_contract_auth_validation import assert_error
 
 
@@ -55,7 +63,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         )
 
         mutating_calls = [
-            ("tok-feed", "/releases", {"package": "libz", "version": "1.1.0", "day": 1}),
+            ("tok-feed", "/releases", {"ecosystem": "heron", "package": "libz", "version": "1.1.0", "day": 1}),
             (
                 "tok-feed",
                 "/advisories",
@@ -69,8 +77,10 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 },
             ),
             ("tok-feed", "/advisories/A1/exploited", {"day": 1}),
+            ("tok-feed", "/yanks", {"ecosystem": "heron", "package": "libz", "version": "1.1.0", "day": 1}),
             ("tok-scanner", "/deployments/d1/scans", {"day": 1, "packages": []}),
             ("tok-ops", "/deployments/d1/changes", {"day": 1, "criticality": 4}),
+            ("tok-t1", "/freezes", {"deployment_id": "d1", "from": 2, "until": 3, "day": 1}),
             ("tok-ops", "/tokens", {"team_id": "t2", "token": "tok-t2-tmp", "day": 1}),
             ("tok-ops", "/plans", {"day": 1, "slots": 1}),
         ]
@@ -206,7 +216,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
 
         # Verify deployment d1 still runs 1.0.0 (not 9.9.9!)
         dep = self.client.request("GET", "/deployments/d1", token="tok-ops").json()["deployment"]
-        self.assertEqual(dep["packages"], [{"package": "libz", "version": "1.0.0"}])
+        self.assertEqual(dep["packages"], [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}])
 
     def test_state_transfer_export_import(self) -> None:
         # Build non-trivial state including release, advisory, exploited, scan, change, token rotation, plan, idempotency
@@ -291,6 +301,56 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         self.assertEqual(
             self.client.request(
                 "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "1.0", "day": 6},
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0", "day": 6},
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "3.0", "day": 6},
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/yanks",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0", "day": 6},
+            ).status,
+            200,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/freezes",
+                token="tok-t1-rot",
+                idempotency_key=new_key(),
+                json_body={"deployment_id": "d2", "from": 8, "until": 10, "day": 6},
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
                 "/plans",
                 token="tok-ops",
                 idempotency_key=new_key(),
@@ -368,6 +428,135 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         )
         self.assertEqual(rep.status, 201)
 
+        # Yanks and freezes survive export/import
+        yank_again = self.client.request(
+            "POST",
+            "/yanks",
+            token="tok-feed",
+            idempotency_key=new_key(),
+            json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0.0", "day": 8},
+        )
+        assert_error(self, yank_again, 409, "already_yanked")
+        # d2 is frozen on day 8 (windows=[1,4] -> 8%7==1), so scanning hpkg@1.0 won't be upgraded on day 8
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/advisories",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={
+                    "advisory_id": "A-H",
+                    "ecosystem": "heron",
+                    "package": "hpkg",
+                    "ranges": [{"introduced": "1.0", "fixed": "2.0"}],
+                    "severity": 80,
+                    "likelihood": 100,
+                    "day": 8,
+                },
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/deployments/d2/scans",
+                token="tok-scanner",
+                idempotency_key=new_key(),
+                json_body={"day": 8, "packages": [{"ecosystem": "heron", "package": "hpkg", "version": "1.0"}]},
+            ).status,
+            200,
+        )
+        plan_d8 = self.client.request(
+            "POST",
+            "/plans",
+            token="tok-ops",
+            idempotency_key=new_key(),
+            json_body={"day": 8, "slots": 5},
+        )
+        self.assertEqual(plan_d8.status, 201)
+        self.assertEqual(plan_d8.json()["plan"]["upgrades"], [])
+
+        # Optional live Stage-1 -> Stage-2 transfer check when --stage1-url or --stage1-export-file is provided
+        s1_url = get_stage1_url()
+        s1_file = get_stage1_export_file()
+        if s1_url:
+            s1 = ExposureClient(s1_url, timeout=15.0)
+            self.assertEqual(s1.reset(standard_reset_payload()).status, 204)
+            s1_k_rel = new_key("s1-rel")
+            s1_rel_body = {"package": "s1pkg", "version": "1.0.0", "day": 1}
+            r_s1_rel = s1.request("POST", "/releases", token="tok-feed", idempotency_key=s1_k_rel, json_body=s1_rel_body)
+            self.assertEqual(r_s1_rel.status, 201, r_s1_rel.text)
+            self.assertEqual(
+                s1.request(
+                    "POST",
+                    "/releases",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={"package": "s1pkg", "version": "2.0.0", "day": 1},
+                ).status,
+                201,
+            )
+            self.assertEqual(
+                s1.request(
+                    "POST",
+                    "/advisories",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={
+                        "advisory_id": "S1-ADV",
+                        "package": "s1pkg",
+                        "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                        "severity": 90,
+                        "likelihood": 100,
+                        "day": 2,
+                    },
+                ).status,
+                201,
+            )
+            self.assertEqual(
+                s1.request(
+                    "POST",
+                    "/deployments/d1/scans",
+                    token="tok-scanner",
+                    idempotency_key=new_key(),
+                    json_body={"day": 3, "packages": [{"package": "s1pkg", "version": "1.0.0"}]},
+                ).status,
+                200,
+            )
+            s1_exp_doc = s1.export_state()
+            self.assertEqual(s1_exp_doc.status, 200)
+            s2_imp = self.client.import_state(s1_exp_doc.json())
+            self.assertEqual(s2_imp.status, 204, s2_imp.text)
+            # Imported packages/exposures/advisories are in plain, quarter continues at day 3
+            self.assertEqual(self.client.request("GET", "/summary", token="tok-ops").json()["day"], 3)
+            dep_s2 = self.client.request("GET", "/deployments/d1", token="tok-ops").json()["deployment"]
+            self.assertEqual(dep_s2["packages"], [{"ecosystem": "plain", "package": "s1pkg", "version": "1.0.0"}])
+            exps_s2 = self.client.request("GET", "/exposures", token="tok-ops").json()["exposures"]
+            self.assertEqual(len(exps_s2), 1)
+            self.assertEqual(exps_s2[0]["ecosystem"], "plain")
+            self.assertEqual(exps_s2[0]["opened_day"], 3)
+            self.assertEqual(exps_s2[0]["fix_by"], 10)
+            # Exact replay of Stage-1 pre-export completed response (no "ecosystem" added!)
+            replay_s1 = self.client.request(
+                "POST", "/releases", token="tok-feed", idempotency_key=s1_k_rel, json_body=s1_rel_body
+            )
+            self.assertEqual(replay_s1.status, r_s1_rel.status)
+            self.assertEqual(replay_s1.json(), r_s1_rel.json())
+            # Quarter continues into Stage 2 ecosystems seamlessly
+            self.assertEqual(
+                self.client.request(
+                    "POST",
+                    "/releases",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={"ecosystem": "heron", "package": "hnext", "version": "1.0", "day": 4},
+                ).status,
+                201,
+            )
+        elif s1_file:
+            doc = json.loads(pathlib.Path(s1_file).read_text(encoding="utf-8"))
+            self.assertEqual(self.client.import_state(doc).status, 204)
+
     def test_concurrent_mutations_and_populated_parallel_probe(self) -> None:
         base_url = get_base_url()
 
@@ -383,6 +572,10 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             f"{base_url}/summary",
             "--extra-url",
             f"{base_url}/exposures?limit=100",
+            "--extra-url",
+            f"{base_url}/exposures?ecosystem=heron",
+            "--extra-url",
+            f"{base_url}/exposures?ecosystem=crane",
             "--extra-url",
             f"{base_url}/deployments/d-000",
             "--header",
@@ -420,7 +613,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             results = list(pool.map(post_same, range(20)))
         for r in results:
             self.assertEqual(r.status, 201, r.text)
-            self.assertEqual(r.json(), {"release": body_same})
+            self.assertEqual(r.json(), {"release": {"ecosystem": "plain", **body_same}})
 
     def test_restart_persistence_probe(self) -> None:
         restart_cmd = get_restart_cmd()
@@ -479,3 +672,23 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         )
         self.assertEqual(r_post.status, 200, r_post.text)
         self.assertEqual(r_post.json()["deployment"]["criticality"], 5)
+
+        # Verify seeded Stage 2 yank and freeze survived abrupt restart
+        r_yank_dup = self.client.request(
+            "POST",
+            "/yanks",
+            token="tok-feed",
+            idempotency_key=new_key(),
+            json_body={"ecosystem": "heron", "package": "pkg-02", "version": "1.1", "day": 19},
+        )
+        assert_error(self, r_yank_dup, 409, "already_yanked")
+        # d-000 is frozen on days 15..20, so a plan on day 19 cannot upgrade d-000
+        r_plan_19 = self.client.request(
+            "POST",
+            "/plans",
+            token="tok-ops",
+            idempotency_key=new_key(),
+            json_body={"day": 19, "slots": 50},
+        )
+        self.assertEqual(r_plan_19.status, 201, r_plan_19.text)
+        self.assertNotIn("d-000", {u["deployment_id"] for u in r_plan_19.json()["plan"]["upgrades"]})
