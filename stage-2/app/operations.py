@@ -7,26 +7,22 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
-from typing import Any, NamedTuple
+from typing import Any, Generic, NamedTuple, TypeVar
 
-from app.domain import (
-    Advisory,
-    Deployment,
-    Exposure,
-    Upgrade,
-    Version,
-    parse_version,
-)
+from app.domain import Advisory, Deployment, Exposure, Freeze, PackageId, Release, Upgrade
 from app.errors import conflict, not_found
 from app.models import (
     AdvisoryBody,
     ChangeBody,
+    DatedBody,
     ExploitedBody,
+    FreezeBody,
     PlanBody,
     ReleaseBody,
     ResetBody,
     ScanBody,
     TokenBody,
+    YankBody,
 )
 from app.planner import plan_day
 from app.state import (
@@ -36,11 +32,32 @@ from app.state import (
     closed_exposure_record,
     deployment_record,
     exposure_record,
+    freeze_record,
+    release_record,
     team_record,
     token_record,
 )
 from app.storage import Record
-from app.views import advisory_view, deployment_view, upgrade_view
+from app.versions import Version
+from app.views import (
+    advisory_view,
+    deployment_view,
+    freeze_view,
+    package_version_view,
+    upgrade_view,
+)
+
+
+AnyBody = TypeVar("AnyBody", bound=DatedBody)
+Target = TypeVar("Target")
+
+
+class Call(NamedTuple, Generic[AnyBody, Target]):
+    """A checked request: who makes it, its body and what its path names, if anything."""
+
+    caller: Caller
+    body: AnyBody
+    target: Target
 
 
 class Outcome(NamedTuple):
@@ -61,6 +78,14 @@ def find_advisory(state: State, advisory_id: str) -> Advisory:
     if advisory is None:
         raise not_found("unknown advisory")
     return advisory
+
+
+def find_visible_deployment(state: State, caller: Caller, deployment_id: str) -> Deployment:
+    """Another team's deployment is as unknown to a team as one that does not exist (§5)."""
+    deployment = find_deployment(state, deployment_id)
+    if caller.role == "team" and deployment.team_id != caller.team_id:
+        raise not_found("unknown deployment")
+    return deployment
 
 
 def initial_records(body: ResetBody) -> list[Record]:
@@ -88,7 +113,8 @@ def initial_records(body: ResetBody) -> list[Record]:
     return records
 
 
-def give_token(state: State, body: TokenBody, _target: None) -> Outcome:
+def give_token(state: State, call: Call[TokenBody, None]) -> Outcome:
+    body = call.body
     if body.team_id is None:
         caller, named = Caller(body.role), {"role": body.role}
     else:
@@ -104,21 +130,34 @@ def give_token(state: State, body: TokenBody, _target: None) -> Outcome:
     return Outcome(200, {"token": {**named, "day": body.day}}, records)
 
 
-def publish_release(state: State, body: ReleaseBody, _target: None) -> Outcome:
-    if state.is_released(body.package, parse_version(body.version)):
+def publish_release(state: State, call: Call[ReleaseBody, None]) -> Outcome:
+    body = call.body
+    release = Release(body.package_id, body.parsed_version, body.day, yanked_day=None)
+    if state.release(release.package, release.version) is not None:
         raise conflict("already_released", "this version is already released")
-    release = {"package": body.package, "version": body.version, "day": body.day}
-    record = Record("release", f"{body.package}/{body.version}", release)
-    return Outcome(201, {"release": release}, [record])
+    view = {**package_version_view(release.package, release.version), "day": body.day}
+    return Outcome(201, {"release": view}, [release_record(release)])
 
 
-def publish_advisory(state: State, body: AdvisoryBody, _target: None) -> Outcome:
+def yank_release(state: State, call: Call[YankBody, None]) -> Outcome:
+    body = call.body
+    release = state.release(body.package_id, body.parsed_version)
+    if release is None:
+        raise conflict("unknown_release", "this version is not released")
+    if release.yanked_day is not None:
+        raise conflict("already_yanked", "this release is already yanked")
+    view = {**package_version_view(release.package, release.version), "day": body.day}
+    return Outcome(200, {"yank": view}, [release_record(replace(release, yanked_day=body.day))])
+
+
+def publish_advisory(state: State, call: Call[AdvisoryBody, None]) -> Outcome:
+    body = call.body
     if body.advisory_id in state.advisories:
         raise conflict("already_exists", "this advisory is already published")
     advisory = Advisory(
         advisory_id=body.advisory_id,
-        package=body.package,
-        ranges=tuple(r.to_domain() for r in body.ranges),
+        package=body.package_id,
+        ranges=body.parsed_ranges,
         severity=body.severity,
         likelihood=body.likelihood,
         published_day=body.day,
@@ -132,24 +171,27 @@ def publish_advisory(state: State, body: AdvisoryBody, _target: None) -> Outcome
     return Outcome(201, {"advisory": advisory_view(advisory)}, records)
 
 
-def flag_exploited(state: State, body: ExploitedBody, advisory: Advisory) -> Outcome:
+def flag_exploited(_state: State, call: Call[ExploitedBody, Advisory]) -> Outcome:
+    advisory = call.target
     if advisory.exploited_day is not None:
         raise conflict("already_exploited", "this advisory is already flagged")
-    flagged = replace(advisory, exploited_day=body.day)
+    flagged = replace(advisory, exploited_day=call.body.day)
     return Outcome(200, {"advisory": advisory_view(flagged)}, [_advisory_record(flagged)])
 
 
-def report_scan(state: State, body: ScanBody, deployment: Deployment) -> Outcome:
-    packages = {p.package: parse_version(p.version) for p in body.packages}
+def report_scan(state: State, call: Call[ScanBody, Deployment]) -> Outcome:
+    body, deployment = call.body, call.target
+    packages = {p.package_id: p.parsed_version for p in body.packages}
     for package, version in packages.items():
-        if not state.is_released(package, version):
-            raise conflict("unknown_release", f"{package} has no such release")
+        if state.release(package, version) is None:
+            raise conflict("unknown_release", f"{package.name} has no such release")
     scanned = replace(deployment, packages=packages, last_scan_day=body.day)
     records = [deployment_record(scanned), *_exposure_changes(state, deployment, packages, body.day)]
     return Outcome(200, {"deployment": deployment_view(scanned)}, records)
 
 
-def change_deployment(state: State, body: ChangeBody, deployment: Deployment) -> Outcome:
+def change_deployment(_state: State, call: Call[ChangeBody, Deployment]) -> Outcome:
+    body, deployment = call.body, call.target
     changed = replace(
         deployment,
         criticality=deployment.criticality if body.criticality is None else body.criticality,
@@ -158,7 +200,16 @@ def change_deployment(state: State, body: ChangeBody, deployment: Deployment) ->
     return Outcome(200, {"deployment": deployment_view(changed)}, [deployment_record(changed)])
 
 
-def make_plan(state: State, body: PlanBody, _target: None) -> Outcome:
+def freeze_deployment(state: State, call: Call[FreezeBody, None]) -> Outcome:
+    body = call.body
+    deployment = find_visible_deployment(state, call.caller, body.deployment_id)
+    freeze = Freeze(deployment.deployment_id, body.first, body.until)
+    record = freeze_record(freeze, number=len(deployment.freezes))
+    return Outcome(201, {"freeze": freeze_view(freeze, body.day)}, [record])
+
+
+def make_plan(state: State, call: Call[PlanBody, None]) -> Outcome:
+    body = call.body
     if body.day in state.plans:
         raise conflict("already_planned", "this day already has a plan")
     upgrades: list[Upgrade] = plan_day(state.snapshot(), body.day, body.slots)
@@ -182,7 +233,7 @@ def _opened(deployment: Deployment, advisory: Advisory, day: int) -> Record:
 
 
 def _exposure_changes(
-    state: State, deployment: Deployment, packages: dict[str, Version], day: int
+    state: State, deployment: Deployment, packages: dict[PackageId, Version], day: int
 ) -> Iterator[Record]:
     """Close the exposures that stop holding with ``packages`` and open those that start."""
     for exposure in deployment.exposures.values():

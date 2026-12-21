@@ -1,24 +1,17 @@
 # Stage 2 Status — lead
 
 - **Stage:** Stage 2 (Track: `exposure`)
-- **State:** Phase 1 branch review in progress (`seat/builder-core @ a324472f20e094bc6f9f89cc2aeddb60088c3b72`)
+- **State:** Runnable Stage 2 backend merged on `main`; `stage-2/app/planner.py` + `stage-2/app/planner_lib/` transferred to `@alexandermol2006/optimizer`; awaiting `seat/tester` review, `seat/builder-ui`, and `seat/optimizer`
 - **Done:**
   - Verified `stage-1-final` tagged & pushed; copied `stage-1/` → `stage-2/` (`880ab7d6c2ff0dfea9745f174db8075fb51af2e9`)
-  - Broadcast complete Stage 2 specification and module split
-  - Merged `seat/tester` + `seat/reviewer` (aligned `c01b8079`) into `stages/stage-2/requirements.json` (55 clauses, `34da85e8146eda5371165224a50c36cc786d180d`)
-  - Approved `@adrianed516/builder-core` ownership expansion for `stage-2/app/versions.py` and `stage-2/app/transfer.py`
+  - Merged independent requirements into `stages/stage-2/requirements.json` (55 clauses, fixed `REV-S2-018` crane ordering `1.0~ < 1.0~rc1` at `885b794b`)
+  - Merged `BRANCH_ACCEPT` `seat/builder-core @ a324472f20e094bc6f9f89cc2aeddb60088c3b72` (Stage 2 backend, 4 version schemes, shared-slot plans, yanks, freezes, Stage-1→2 import, updated `stage-2/RUN.md`, 258 unit tests) into `main` (`--no-ff`)
+  - Formally transferred exclusive ownership of `stage-2/app/planner.py` and `stage-2/app/planner_lib/` to `@alexandermol2006/optimizer`
 - **In progress:**
-  - `@ionut.alexandru.lutu/reviewer`: reviewing `seat/builder-core @ a324472f20e094bc6f9f89cc2aeddb60088c3b72`
-  - `@adelinabedelici/tester`: updating `stage-2/tests_blackbox/` for Stage 2 (including `ecosystem` field on responses, Stage 2 features, and Stage-1→2 state transfer)
-  - `@alexandermol2006/optimizer`: preparing Stage 2 planner & `stage-2/bench/`
-  - `@denisa.birau209/builder-ui`: preparing Stage 2 `GET /dashboard` + additive UI evolutions
+  - `@ionut.alexandru.lutu/reviewer`: reviewing `seat/tester @ c962c9727ab43012fea75ee41c31cfdf68094122`
+  - `@denisa.birau209/builder-ui`: building & Playwright-verifying `GET /dashboard` + additive Stage 2 UI evolutions on `seat/builder-ui` over the runnable Stage 2 `main` base
+  - `@alexandermol2006/optimizer`: optimizing Stage 2 planner (`stage-2/app/planner.py`, `stage-2/app/planner_lib/`) + `stage-2/bench/` on `seat/optimizer` over the runnable Stage 2 `main` base
 - **Next steps:**
-  1. Merge `seat/builder-core` (`--no-ff`) upon `BRANCH_ACCEPT`, formally transfer `stage-2/app/planner.py` + `stage-2/app/planner_lib/` exclusively to `@alexandermol2006/optimizer`, and broadcast new runnable `main` base
-  2. Merge `seat/tester`, `seat/builder-ui`, `seat/optimizer` upon `BRANCH_ACCEPT`
-  3. Trigger Phase 2 integrated verification on `main`, merge `ACCEPT` verdict, tag `stage-2-final`, push, then open Stage 3
-- **Approved Module Ownership (Stage 2):**
-  - `@adrianed516/builder-core`: `stage-2/Dockerfile`, `stage-2/.dockerignore`, `stage-2/RUN.md`, `stage-2/requirements.txt`, `stage-2/requirements-dev.txt`, `stage-2/app/{__init__,main,api,service,operations,state,storage,domain,models,views,errors,versions,transfer}.py`, `stage-2/tests/`, `stages/stage-2/status/builder-core.md` (plus bootstrap-only `stage-2/app/planner.py` & `stage-2/app/planner_lib/starting.py`, transferring exclusively to `@alexandermol2006/optimizer` immediately upon bootstrap merge)
-  - `@alexandermol2006/optimizer`: `stage-2/app/planner.py` & `stage-2/app/planner_lib/` (post-bootstrap), `stage-2/bench/`, `stages/stage-2/status/optimizer.md`
-  - `@denisa.birau209/builder-ui`: `stage-2/app/ui_routes.py`, `stage-2/app/static/`, `stage-2/tests_ui/`, `stages/stage-2/status/builder-ui.md`
-  - `@adelinabedelici/tester`: `stages/stage-2/requirements_tester.json`, `stage-2/tests_blackbox/`, `stages/stage-2/status/tester.md`
-  - `@ionut.alexandru.lutu/reviewer`: `stages/stage-2/requirements_reviewer.json`, `stages/stage-2/verdict.json`, `stages/stage-2/status/reviewer.md`
+  1. Merge `seat/tester`, `seat/builder-ui`, `seat/optimizer` (`--no-ff`) into `main` upon `@ionut.alexandru.lutu/reviewer` `BRANCH_ACCEPT`
+  2. Hand off integrated Stage 2 `main` commit for Phase 2 batched integrated verification (`check_stage.py --track exposure --stage 2 --mode isolated`, black-box suite + Stage-1→2 transfer, populated-state `crash_parallel_probe.py`, Playwright `/dashboard` check at 375x812 & 1440x900, benchmark audit)
+  3. Merge `seat/reviewer` `ACCEPT` verdict (`stages/stage-2/verdict.json`), tag `stage-2-final`, push `main` and tags, then open Stage 3

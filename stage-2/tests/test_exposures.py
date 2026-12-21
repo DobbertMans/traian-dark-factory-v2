@@ -7,7 +7,7 @@ def test_publish_and_flag_advisory(api):
             "ranges": [{"introduced": "1.0.0", "fixed": "1.2.0"}],
             "severity": 75, "likelihood": 120, "day": 3}
     response = api.post("feed", "/advisories", body)
-    expected = {**body, "published_day": 3, "exploited_day": None}
+    expected = {"ecosystem": "plain", **body, "published_day": 3, "exploited_day": None}
     del expected["day"]
     assert (response.status_code, response.json()) == (201, {"advisory": expected})
     assert_error(api.post("feed", "/advisories", body), 409, "already_exists")
@@ -24,7 +24,7 @@ def test_publish_and_flag_advisory(api):
 def test_release_twice(api):
     body = {"package": "libz", "version": "1.2.0", "day": 4}
     response = api.post("feed", "/releases", body)
-    assert (response.status_code, response.json()) == (201, {"release": body})
+    assert (response.status_code, response.json()) == (201, {"release": {"ecosystem": "plain", **body}})
     assert_error(api.post("feed", "/releases", {**body, "day": 9}), 409, "already_released")
     assert api.summary()["day"] == 4
 
@@ -32,8 +32,9 @@ def test_release_twice(api):
 def test_deployment_record(fleet):
     fleet.release("alib", "1.0.0")
     expected = {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [0, 3],
-                "packages": [{"package": "alib", "version": "1.0.0"},
-                             {"package": "libz", "version": "1.2.0"}], "last_scan_day": 4}
+                "packages": [{"ecosystem": "plain", "package": "alib", "version": "1.0.0"},
+                             {"ecosystem": "plain", "package": "libz", "version": "1.2.0"}],
+                "last_scan_day": 4}
     assert fleet.scan("d1", day=4, libz="1.2.0", alib="1.0.0") == expected
     assert fleet.get("t1", "/deployments/d1").json() == {"deployment": expected}
     assert fleet.get("ops", "/deployments/d10").json()["deployment"]["last_scan_day"] is None
@@ -62,8 +63,8 @@ def test_range_boundaries(fleet):
 def test_exposure_lifecycle(fleet):
     fleet.advisory("A1", fixed="1.10.0", day=1)
     assert fleet.exposures("t1") == [
-        {"deployment_id": "d1", "advisory_id": "A1", "package": "libz", "version": "1.0.0",
-         "opened_day": 1, "fix_by": 31, "exploited": False, "overdue": False}]
+        {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
+         "version": "1.0.0", "opened_day": 1, "fix_by": 31, "exploited": False, "overdue": False}]
     fleet.scan("d1", day=5, libz="1.2.0")  # still inside the range: the same exposure
     assert fleet.exposures("t1")[0]["version"] == "1.2.0"
     assert fleet.exposures("t1")[0]["opened_day"] == 1
