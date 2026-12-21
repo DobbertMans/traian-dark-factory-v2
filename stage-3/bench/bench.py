@@ -1,7 +1,7 @@
-"""Parallel planner benchmark.
+"""Parallel planner benchmark over every profile in world_3.PROFILES.
 
-    python stage-1/bench/bench.py screen              # quick subset, all families
-    python stage-1/bench/bench.py held NAME [NAME...] # held-out seeds, both profiles
+    python stage-3/bench/bench.py screen [NAME...]    # tuning seeds, default size
+    python stage-3/bench/bench.py held [NAME...]      # held-out seeds, both sizes
 
 Score is the harness's: 100 * (start_loss - loss) / start_loss against the starting policy.
 """
@@ -14,24 +14,15 @@ import statistics
 import time
 
 import sim
-from app.planner_lib.policy import Params
-from families import FAMILIES, family
+from families import FAMILIES
 
 TUNING = list(range(100, 110))
 HELD = list(range(5000, 5020))
 
 
-
-def planner_of(spec):
-    """A family name, or a dict of `Params` fields to try."""
-    if isinstance(spec, str):
-        return FAMILIES[spec]()
-    return family(Params(**spec))
-
-
 def _one(job):
-    name, spec, seed, profile = job
-    return name, sim.play(seed, profile, planner_of(spec))
+    name, seed, profile, size = job
+    return name, sim.play(seed, profile, size, FAMILIES[name])
 
 
 def quantile(values, q):
@@ -39,28 +30,38 @@ def quantile(values, q):
     return ordered[min(len(ordered) - 1, int(q * len(ordered)))] if ordered else 0.0
 
 
-def run(candidates: dict, seeds: list, profiles: list, reference: str) -> dict:
-    jobs = [(name, spec, seed, profile) for name, spec in candidates.items()
-            for seed in seeds for profile in profiles]
+def summary(rows: list, base: dict) -> dict:
+    gains = [0.0 if r["broke"] else       # as the harness scores a broken quarter
+             100 * (base[(r["seed"], r["profile"], r["size"])] - r["loss"])
+             / base[(r["seed"], r["profile"], r["size"])] for r in rows]
+    latency = [s for r in rows for s in r["plan_seconds"]]
+    return {
+        "mean_score": round(statistics.mean(gains), 2),
+        "worst_score": round(min(gains), 2),
+        "mean_loss": round(statistics.mean(r["loss"] for r in rows)),
+        "violations": sum(r["broke"] is not None for r in rows),
+        "first_violation": next((r["broke"] for r in rows if r["broke"]), None),
+        "plan_ms_p50": round(1000 * quantile(latency, 0.50), 1),
+        "plan_ms_p99": round(1000 * quantile(latency, 0.99), 1),
+        "plan_ms_max": round(1000 * max(latency, default=0), 1),
+    }
+
+
+def run(names: list, seeds: list, profiles: list, sizes: list, reference: str) -> dict:
+    jobs = [(name, seed, profile, size) for name in names for seed in seeds
+            for profile in profiles for size in sizes]
     with multiprocessing.Pool() as pool:
         rows = pool.map(_one, jobs, chunksize=1)
-    base = {(r["seed"], r["profile"]): r["loss"] for n, r in rows if n == reference}
+    base = {(r["seed"], r["profile"], r["size"]): r["loss"] for n, r in rows if n == reference}
     out = {}
-    for name in candidates:
+    for name in names:
         mine = [r for n, r in rows if n == name]
-        gains = [100 * (base[(r["seed"], r["profile"])] - r["loss"])
-                 / base[(r["seed"], r["profile"])] for r in mine]
-        latency = [s for r in mine for s in r["plan_seconds"]]
-        out[name] = {
-            "mean_score": round(statistics.mean(gains), 2),
-            "worst_score": round(min(gains), 2),
-            "mean_loss": round(statistics.mean(r["loss"] for r in mine)),
-            "violations": sum(r["broke"] is not None for r in mine),
-            "first_violation": next((r["broke"] for r in mine if r["broke"]), None),
-            "plan_ms_p50": round(1000 * quantile(latency, 0.50), 1),
-            "plan_ms_p99": round(1000 * quantile(latency, 0.99), 1),
-            "plan_ms_max": round(1000 * max(latency, default=0), 1),
-        }
+        out[name] = summary(mine, base)
+        out[name]["by_profile"] = {
+            f"{profile}/{size}": {k: v for k, v in summary(
+                [r for r in mine if (r["profile"], r["size"]) == (profile, size)], base).items()
+                if k in ("mean_score", "worst_score", "violations", "plan_ms_p99")}
+            for profile in profiles for size in sizes}
     return out
 
 
@@ -77,10 +78,11 @@ def main():
         names = [args.reference, *names]
     held = args.mode == "held"
     seeds = (HELD if held else TUNING[:5])[: args.seeds or None]
-    profiles = ["default", "largest"] if held else ["default"]
+    profiles = list(sim.PROFILES)
+    sizes = ["default", "largest"] if held else ["default"]
     started = time.time()
-    result = run({n: n for n in names}, seeds, profiles, args.reference)
-    report = {"mode": args.mode, "seeds": seeds, "profiles": profiles,
+    result = run(names, seeds, profiles, sizes, args.reference)
+    report = {"mode": args.mode, "seeds": seeds, "profiles": profiles, "sizes": sizes,
               "reference": args.reference, "seconds": round(time.time() - started, 1),
               "results": result}
     print(json.dumps(report, indent=2))
