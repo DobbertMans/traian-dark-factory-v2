@@ -2,6 +2,7 @@
 import { el, field, notice, replace, table } from "../dom.js";
 import { createChangeForm, wholeNumber } from "../forms.js";
 import { ECOSYSTEMS } from "../versions.js";
+import { createPublishSection } from "./publish.js";
 
 const PACKAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -9,7 +10,7 @@ export function createReleasesView(root, ctx) {
   function reset() {
     const session = ctx.session();
     if (!session || session.role !== "feed") {
-      replace(root, notice("To yank a release that should no longer be installed, enter the feed token above and choose Use as feed token."));
+      replace(root, notice("To publish a release with its requirements, or yank one, enter the feed token above and choose Use as feed token."));
       return;
     }
     const ecosystem = el("select", {}, ECOSYSTEMS.map((name) => el("option", { value: name }, name)));
@@ -46,7 +47,8 @@ export function createReleasesView(root, ctx) {
       done: (yank) => `Yanked ${yank.ecosystem} ${yank.package} ${yank.version} on day ${yank.day}.`,
     });
     renderMade();
-    replace(root, el("section", { class: "card stack-s" }, el("h3", {}, "Yank a release"), form, made));
+    replace(root, el("div", { class: "stack" }, createPublishSection(session),
+      el("section", { class: "card stack-s" }, el("h3", {}, "Yank a release"), form, made)));
   }
 
   reset();

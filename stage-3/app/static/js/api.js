@@ -16,6 +16,7 @@ const ADVICE = {
   idempotency_key_reuse: "This request clashed with an earlier one. Submit it again.",
   validation_failed: "The service rejected the input. Check the values and try again.",
   unknown_release: "That version has not been released. Check the ecosystem, package and version.",
+  already_released: "That package and version are already released.",
   already_yanked: "That release is already yanked, so no plan will upgrade to it.",
 };
 
@@ -102,6 +103,8 @@ export function createApi(token) {
     advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
     freeze: (body, key) =>
       request("/freezes", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.freeze),
+    publish: (body, key) =>
+      request("/releases", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.release),
     yank: (body, key) =>
       request("/yanks", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.yank),
     createPlan: (day, slots, key) =>
