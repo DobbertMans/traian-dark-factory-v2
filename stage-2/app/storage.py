@@ -12,8 +12,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
-# Kinds in the order they must be loaded: exposures refer to deployments.
-KINDS = ("clock", "team", "token", "deployment", "release", "advisory", "exposure", "plan", "response")
+# Kinds in the order they must be loaded: freezes and exposures refer to deployments.
+KINDS = (
+    "clock", "team", "token", "deployment", "freeze", "release", "advisory", "exposure", "plan", "response",
+)
 
 
 class Record(NamedTuple):

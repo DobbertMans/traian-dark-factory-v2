@@ -1,33 +1,33 @@
-"""Domain values shared by the state, the operations and the planner.
-
-Versions are ``(major, minor, patch)`` tuples, so Python's own ordering is the ordering of §3.
-"""
+"""Domain values shared by the state, the operations and the planner."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
-Version = tuple[int, int, int]
+from app.versions import Version
 
 EXPLOITED_FACTOR = 10
 OVERDUE_FACTOR = 5
 DAYS_PER_WEEK = 7
+UNSHARED_ECOSYSTEM = "plain"
 # (lowest severity, days to fix), most severe first (§9).
 FIX_DAYS = ((90, 7), (70, 30), (40, 90), (0, 180))
 
 
-def parse_version(text: str) -> Version:
-    """Parse a version whose syntax was already validated."""
-    major, minor, patch = text.split(".")
-    return int(major), int(minor), int(patch)
+class PackageId(NamedTuple):
+    """A package is its ecosystem and its name together; ids order as records list them."""
+
+    ecosystem: str
+    name: str
 
 
-def optional_version(text: str | None) -> Version | None:
-    return None if text is None else parse_version(text)
-
-
-def format_version(version: Version) -> str:
-    return "{}.{}.{}".format(*version)
+@dataclass(frozen=True, slots=True)
+class Release:
+    package: PackageId
+    version: Version
+    day: int
+    yanked_day: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +46,7 @@ class Range:
 @dataclass(frozen=True, slots=True)
 class Advisory:
     advisory_id: str
-    package: str
+    package: PackageId
     ranges: tuple[Range, ...]
     severity: int
     likelihood: int
@@ -70,25 +70,49 @@ class Exposure:
     fix_by: int
 
 
+@dataclass(frozen=True, slots=True)
+class Freeze:
+    """Days from ``first`` to ``last``, both included, on which no plan upgrades a deployment."""
+
+    deployment_id: str
+    first: int
+    last: int
+
+
 @dataclass(slots=True)
 class Deployment:
     deployment_id: str
     team_id: str
     criticality: int
     windows: tuple[int, ...]
-    packages: dict[str, Version]
+    packages: dict[PackageId, Version]
     last_scan_day: int | None
     exposures: dict[str, Exposure] = field(default_factory=dict)  # by advisory_id
+    freezes: list[Freeze] = field(default_factory=list)
 
     def in_window(self, day: int) -> bool:
         return day % DAYS_PER_WEEK in self.windows
+
+    def is_frozen(self, day: int) -> bool:
+        return any(freeze.first <= day <= freeze.last for freeze in self.freezes)
+
+    def can_upgrade_on(self, day: int) -> bool:
+        """Whether a plan for ``day`` may upgrade this deployment at all."""
+        return self.in_window(day) and not self.is_frozen(day)
 
 
 @dataclass(frozen=True, slots=True)
 class Upgrade:
     deployment_id: str
-    package: str
+    package: PackageId
     version: Version
+
+    @property
+    def slot(self) -> tuple[object, ...]:
+        """Upgrades with equal slots share one: all but ``plain`` share by package and version."""
+        if self.package.ecosystem == UNSHARED_ECOSYSTEM:
+            return self.package, self.deployment_id
+        return self.package, self.version
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,9 +132,9 @@ class FleetSnapshot:
     highest_day: int
     deployments: Mapping[str, Deployment]
     advisories: Mapping[str, Advisory]
-    advisories_by_package: Mapping[str, Mapping[str, Advisory]]
-    releases: Mapping[str, Sequence[Version]]  # ascending
-    release_days: Mapping[str, Mapping[Version, int]]
+    advisories_by_package: Mapping[PackageId, Mapping[str, Advisory]]
+    releases: Mapping[PackageId, Sequence[Version]]  # every release, ascending
+    installable: Mapping[PackageId, Sequence[Version]]  # those not yanked, ascending
     plans: Mapping[int, Plan]  # earlier plans, by day
 
 
