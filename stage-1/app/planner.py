@@ -1,40 +1,24 @@
-"""Choosing a day's upgrades: the starting policy of §14.
+"""Choosing a day's upgrades (§1 rules 3 and 4, §10).
 
 Contract: ``plan_day(state_snapshot, day, slots)`` returns the plan's upgrades. It satisfies
 rules 3 and 4 of §1, does not modify the snapshot and is a pure function of its arguments.
+
+The policy is in ``planner_lib``: one bounded pass over the snapshot, with no search and no
+clock, so the same snapshot gives the same plan on any machine. Should it ever fail, the
+starting policy of §14, which also satisfies §1, answers instead.
 """
 from __future__ import annotations
 
-from app.domain import Advisory, FleetSnapshot, Upgrade, Version, exposure_weight
+import logging
+
+from app.domain import FleetSnapshot, Upgrade
+from app.planner_lib.policy import plan
+from app.planner_lib.starting import starting_plan
 
 
 def plan_day(state_snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
-    chosen: dict[tuple[str, str], Upgrade] = {}
-    for deployment_id, package, version in _ranked_fixes(state_snapshot, day):
-        if len(chosen) == slots:
-            break
-        chosen.setdefault((deployment_id, package), Upgrade(deployment_id, package, version))
-    return list(chosen.values())
-
-
-def _ranked_fixes(snapshot: FleetSnapshot, day: int) -> list[tuple[str, str, Version]]:
-    """(deployment, package, fixing version) per closable exposure, heaviest first."""
-    ranked = []
-    for deployment in snapshot.deployments.values():
-        if not deployment.in_window(day):
-            continue
-        for exposure in deployment.exposures.values():
-            advisory = snapshot.advisories[exposure.advisory_id]
-            running = deployment.packages[advisory.package]
-            fix = _oldest_fix(snapshot, advisory, running)
-            if fix is not None:
-                weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
-                key = (-weight, deployment.deployment_id, advisory.advisory_id)
-                ranked.append((key, (deployment.deployment_id, advisory.package, fix)))
-    ranked.sort()
-    return [fix for _, fix in ranked]
-
-
-def _oldest_fix(snapshot: FleetSnapshot, advisory: Advisory, running: Version) -> Version | None:
-    newer = (v for v in snapshot.releases[advisory.package] if v > running)
-    return next((v for v in newer if not advisory.affects(v)), None)
+    try:
+        return plan(state_snapshot, day, slots)
+    except Exception:  # a plan by the starting policy is better than no plan
+        logging.getLogger(__name__).exception("planner failed on day %s", day)
+        return starting_plan(state_snapshot, day, slots)
