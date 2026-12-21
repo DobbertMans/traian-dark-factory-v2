@@ -7,12 +7,12 @@ from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.domain import Range, optional_version
+from app.domain import PackageId, Range
 from app.errors import validation_failed
+from app.versions import DEFAULT_ECOSYSTEM, Version, parse_version
 
 ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
 PACKAGE_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
-VERSION_PATTERN = r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$"
 
 
 def _require_distinct(values: Iterable[Hashable], what: str) -> None:
@@ -28,7 +28,7 @@ def _distinct_windows(windows: list[int]) -> list[int]:
 
 Id = Annotated[str, Field(pattern=ID_PATTERN)]
 PackageName = Annotated[str, Field(pattern=PACKAGE_PATTERN)]
-VersionText = Annotated[str, Field(pattern=VERSION_PATTERN)]
+Ecosystem = Literal["plain", "wren", "heron", "crane"]
 Token = Annotated[str, Field(min_length=1)]
 Day = Annotated[int, Field(ge=0)]
 Criticality = Annotated[int, Field(ge=1, le=5)]
@@ -88,49 +88,77 @@ class TokenBody(DatedBody):
         return self
 
 
-class ReleaseBody(DatedBody):
+class PackageFields(Body):
+    ecosystem: Ecosystem = DEFAULT_ECOSYSTEM
     package: PackageName
-    version: VersionText
+
+    @property
+    def package_id(self) -> PackageId:
+        return PackageId(self.ecosystem, self.package)
+
+
+class PackageVersion(PackageFields):
+    version: str
+
+    @property
+    def parsed_version(self) -> Version:
+        return parse_version(self.ecosystem, self.version)
+
+    @model_validator(mode="after")
+    def _version_of_ecosystem(self) -> PackageVersion:
+        parse_version(self.ecosystem, self.version)
+        return self
+
+
+class ReleaseBody(DatedBody, PackageVersion):
+    pass
+
+
+class YankBody(DatedBody, PackageVersion):
+    pass
 
 
 class RangeBody(Body):
-    introduced: VersionText | None
-    fixed: VersionText | None
+    introduced: str | None
+    fixed: str | None
 
-    @model_validator(mode="after")
-    def _ordered(self) -> RangeBody:
-        bounds = self.to_domain()
-        if None not in (bounds.introduced, bounds.fixed) and bounds.introduced >= bounds.fixed:
+    def to_domain(self, ecosystem: str) -> Range:
+        """The range, its bounds read as versions of ``ecosystem``."""
+        introduced, fixed = (
+            None if text is None else parse_version(ecosystem, text)
+            for text in (self.introduced, self.fixed)
+        )
+        if introduced is not None and fixed is not None and introduced >= fixed:
             raise ValueError("introduced must be older than fixed")
-        return self
-
-    def to_domain(self) -> Range:
-        return Range(optional_version(self.introduced), optional_version(self.fixed))
+        return Range(introduced, fixed)
 
 
-class AdvisoryBody(DatedBody):
+class AdvisoryBody(DatedBody, PackageFields):
     advisory_id: Id
-    package: PackageName
     ranges: Annotated[list[RangeBody], Field(min_length=1, max_length=10)]
     severity: Annotated[int, Field(ge=0, le=100)]
     likelihood: Annotated[int, Field(ge=0, le=1000)]
+
+    @property
+    def parsed_ranges(self) -> tuple[Range, ...]:
+        return tuple(r.to_domain(self.ecosystem) for r in self.ranges)
+
+    @model_validator(mode="after")
+    def _ranges_of_ecosystem(self) -> AdvisoryBody:
+        _ = self.parsed_ranges
+        return self
 
 
 class ExploitedBody(DatedBody):
     pass
 
 
-class RunningPackage(Body):
-    package: PackageName
-    version: VersionText
-
-
 class ScanBody(DatedBody):
-    packages: list[RunningPackage]
+    packages: list[PackageVersion]
 
     @model_validator(mode="after")
     def _packages_once(self) -> ScanBody:
-        _require_distinct((p.package for p in self.packages), "packages")
+        _require_distinct((p.package_id for p in self.packages), "packages")
         return self
 
 
@@ -147,6 +175,18 @@ class ChangeBody(DatedBody):
 
 class PlanBody(DatedBody):
     slots: Annotated[int, Field(ge=0, le=1000)]
+
+
+class FreezeBody(DatedBody):
+    deployment_id: Id
+    first: Day = Field(alias="from")
+    until: Day
+
+    @model_validator(mode="after")
+    def _ordered(self) -> FreezeBody:
+        if not self.day <= self.first <= self.until:
+            raise ValueError("day, from and until must be in order")
+        return self
 
 
 AnyBody = TypeVar("AnyBody", bound=Body)

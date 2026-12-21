@@ -1,27 +1,42 @@
-"""The starting policy of spec §14: the scoring baseline, and the planner's fallback."""
+"""The starting policy of §14, with the slots, yanks and freezes of stage 2."""
 from __future__ import annotations
 
-from app.domain import FleetSnapshot, Upgrade, exposure_weight
+from collections.abc import Iterable
+
+from app.domain import Advisory, FleetSnapshot, Upgrade, exposure_weight
+from app.versions import Version
 
 
 def starting_plan(snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
+    """Take the ranked fixes in order, each that still fits: a fix that shares a slot already
+    taken fits even when no slot is left."""
+    chosen: dict[tuple[str, object], Upgrade] = {}
+    taken: set[tuple[object, ...]] = set()
+    for upgrade in _ranked_fixes(snapshot, day):
+        target = (upgrade.deployment_id, upgrade.package)
+        if target not in chosen and (upgrade.slot in taken or len(taken) < slots):
+            chosen[target] = upgrade
+            taken.add(upgrade.slot)
+    return list(chosen.values())
+
+
+def _ranked_fixes(snapshot: FleetSnapshot, day: int) -> Iterable[Upgrade]:
+    """The oldest fix of each closable exposure, heaviest exposure first."""
     ranked = []
     for deployment in snapshot.deployments.values():
-        if not deployment.in_window(day):
+        if not deployment.can_upgrade_on(day):
             continue
         for exposure in deployment.exposures.values():
             advisory = snapshot.advisories[exposure.advisory_id]
-            running = deployment.packages[advisory.package]
-            fix = next((v for v in snapshot.releases.get(advisory.package, ())
-                        if v > running and not advisory.affects(v)), None)
+            fix = _oldest_fix(snapshot, advisory, deployment.packages[advisory.package])
             if fix is not None:
                 weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
-                ranked.append((-weight, deployment.deployment_id, advisory.advisory_id,
-                               advisory.package, fix))
-    ranked.sort()
-    chosen: dict[tuple[str, str], Upgrade] = {}
-    for _, deployment_id, _, package, version in ranked:
-        if len(chosen) >= slots:
-            break
-        chosen.setdefault((deployment_id, package), Upgrade(deployment_id, package, version))
-    return list(chosen.values())
+                rank = (-weight, deployment.deployment_id, advisory.advisory_id)
+                ranked.append((rank, Upgrade(deployment.deployment_id, advisory.package, fix)))
+    ranked.sort(key=lambda entry: entry[0])
+    return (upgrade for _, upgrade in ranked)
+
+
+def _oldest_fix(snapshot: FleetSnapshot, advisory: Advisory, running: Version) -> Version | None:
+    versions = snapshot.installable[advisory.package]
+    return next((v for v in versions if v > running and not advisory.affects(v)), None)

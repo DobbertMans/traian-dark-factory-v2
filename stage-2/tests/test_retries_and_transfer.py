@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from conftest import Api, RESET, assert_error
@@ -75,6 +76,9 @@ def populated(api):
     api.post("feed", "/advisories/A1/exploited", {"day": 3})
     api.post("ops", "/deployments/d1/changes", {"day": 3, "criticality": 5})
     api.post("ops", "/plans", {"day": 3, "slots": 5}, key="plan")
+    api.release("libz", "2.0", day=3, ecosystem="heron")
+    api.post("feed", "/yanks", {"ecosystem": "heron", "package": "libz", "version": "2", "day": 3})
+    api.post("ops", "/freezes", {"deployment_id": "d1", "from": 7, "until": 7, "day": 3})
     api.post("ops", "/tokens", {"team_id": "t1", "token": "tok-x", "day": 3})
 
 
@@ -84,11 +88,14 @@ def assert_same_service(api, export):
     assert api.exposures("x")[0]["opened_day"] == 2
     assert api.summary() == {"day": 3, "open_exposures": 1, "overdue": 0, "exploited_open": 1, "risk": 3750}
     again = api.post("ops", "/plans", {"day": 3, "slots": 5}, key="plan")
-    upgrade = {"deployment_id": "d1", "package": "libz", "version": "1.2.0"}
+    upgrade = {"deployment_id": "d1", "ecosystem": "plain", "package": "libz", "version": "1.2.0"}
     assert again.json()["plan"]["upgrades"] == [upgrade]
     assert_error(api.post("ops", "/plans", {"day": 3, "slots": 5}), 409, "already_planned")
     taken = {"role": "feed", "token": "tok-t1", "day": 3}
     assert_error(api.post("ops", "/tokens", taken), 409, "token_taken")
+    yank = {"ecosystem": "heron", "package": "libz", "version": "2.0", "day": 3}
+    assert_error(api.post("feed", "/yanks", yank), 409, "already_yanked")
+    assert (len(api.plan(7, 5)), len(api.plan(14, 5))) == (0, 1)
 
 
 def test_state_survives_without_a_shutdown(api, data_dir):
@@ -119,6 +126,50 @@ def test_import_refuses_other_documents(api, tamper):
     export = api.http.get("/_test/export").json()
     assert_error(api.http.post("/_test/import", json=tamper(export)), 422, "validation_failed")
     assert api.http.get("/_test/export").json() == export
+
+
+STAGE_1_EXPORT = Path(__file__).with_name("stage_1_export.json").read_bytes()
+STAGE_1_RELEASE = {"package": "libz", "version": "1.3.0", "day": 3}
+
+
+def test_import_of_a_stage_1_export(api):
+    assert api.http.post("/_test/import", content=STAGE_1_EXPORT).status_code == 204
+    # The quarter continues where the export left it, with every package in plain.
+    assert api.exposures("x") == [
+        {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
+         "version": "1.0.0", "opened_day": 2, "fix_by": 32, "exploited": True, "overdue": False}]
+    assert api.summary() == {"day": 3, "open_exposures": 1, "overdue": 0, "exploited_open": 1, "risk": 3750}
+    assert api.get("ops", "/advisories/A1").json()["advisory"]["ecosystem"] == "plain"
+    assert api.get("x", "/deployments/d1").json()["deployment"]["packages"] == [
+        {"ecosystem": "plain", "package": "libz", "version": "1.0.0"}]
+    explicit = {**STAGE_1_RELEASE, "ecosystem": "plain"}
+    assert_error(api.post("feed", "/releases", explicit), 409, "already_released")
+    assert_error(api.post("ops", "/plans", {"day": 3, "slots": 5}), 409, "already_planned")
+    assert {u["ecosystem"] for u in api.plan(7, 5)} == {"plain"}
+    api.scan("d1", day=8, libz="1.3.0")
+    assert api.exposures("x") == []
+
+
+def test_stage_1_responses_are_repeated_exactly(api, data_dir):
+    api.http.post("/_test/import", content=STAGE_1_EXPORT)
+    first = '{"release":{"package":"libz","version":"1.3.0","day":3}}'
+    again = api.post("feed", "/releases", STAGE_1_RELEASE, key="release")
+    assert (again.status_code, again.text) == (201, first)
+    stale = {**STAGE_1_RELEASE, "day": 2}
+    assert_error(api.post("feed", "/releases", stale, key="stale"), 409, "stale_time")
+    plan = api.post("ops", "/plans", {"day": 3, "slots": 5}, key="plan").json()["plan"]
+    assert [sorted(u) for u in plan["upgrades"]] == [["deployment_id", "package", "version"]]
+    # The imported state exports and restarts like any other.
+    export = api.http.get("/_test/export").json()
+    with TestClient(create_app(data_dir)) as http:
+        assert http.get("/_test/export").json() == export
+        assert Api(http).post("feed", "/releases", STAGE_1_RELEASE, key="release").text == first
+
+
+def test_altered_stage_1_export_is_refused(api):
+    document = json.loads(STAGE_1_EXPORT)
+    for altered in ({**document, "rows": document["rows"][1:]}, {**document, "format": "exposure-export-2"}):
+        assert_error(api.http.post("/_test/import", json=altered), 422, "validation_failed")
 
 
 def test_reset_clears_everything(api):

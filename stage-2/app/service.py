@@ -16,11 +16,11 @@ from typing import Any, NamedTuple
 
 from app.errors import ApiError, conflict, validation_failed
 from app.models import DatedBody, ResetBody, parse_json, validate_body
-from app.operations import Outcome, initial_records
+from app.operations import Call, Outcome, initial_records
 from app.state import Caller, CompletedResponse, State, clock_record, response_record
-from app.storage import KINDS, Record, Store, StoredRow, decode_rows, encode_json
+from app.storage import Record, Store, decode_rows, encode_json
+from app.transfer import read_export, refuse_document, write_export
 
-EXPORT_FORMAT = "exposure-export-1"
 MAX_KEY_LENGTH = 200
 
 
@@ -28,9 +28,9 @@ MAX_KEY_LENGTH = 200
 class Action:
     """One kind of write: who may do it, what its path names and what it does."""
 
-    role: str
+    roles: tuple[str, ...]
     body: type[DatedBody]
-    run: Callable[[State, Any, Any], Outcome]
+    run: Callable[[State, Any], Outcome]
     find: Callable[[State, str], Any] | None = None
 
 
@@ -69,10 +69,10 @@ class Service:
         await self._replace_state(initial_records(body))
 
     async def import_document(self, raw_body: bytes) -> None:
-        await self._replace_state(await asyncio.to_thread(_read_export, raw_body))
+        await self._replace_state(await asyncio.to_thread(read_export, raw_body))
 
     async def export_document(self) -> str:
-        return await asyncio.to_thread(lambda: _write_export(self._store.rows()))
+        return await asyncio.to_thread(lambda: write_export(self._store.rows()))
 
     async def _replace_state(self, records: list[Record]) -> None:
         async with self._write_lock:
@@ -82,7 +82,7 @@ class Service:
         try:
             state = State(records)
         except (KeyError, TypeError, ValueError, AttributeError):
-            raise validation_failed("the document is not an export of this service") from None
+            raise refuse_document() from None
         self._store.replace_all(records)
         return state
 
@@ -113,7 +113,7 @@ def decide(state: State, request: WriteRequest) -> Decision:
     """
     action = request.action
     caller = authenticate(state, request.token)
-    require_role(caller, action.role)
+    require_role(caller, *action.roles)
     try:
         target = action.find(state, request.target_id) if action.find else None
     except ApiError as refusal:
@@ -126,7 +126,7 @@ def decide(state: State, request: WriteRequest) -> Decision:
             raise conflict("idempotency_key_reuse", "this key was used for another request")
         return Decision(first, [])
 
-    outcome = _run(state, action, body, target)
+    outcome = _run(state, action, Call(caller, body, target))
     response = CompletedResponse(fingerprint, outcome.status, encode_json(outcome.payload))
     return Decision(response, [*outcome.records, response_record(caller, key, response)])
 
@@ -152,15 +152,16 @@ def _parse(request: WriteRequest) -> tuple[DatedBody, str, str]:
     return body, _require_key(request.key), _fingerprint(request.path, document)
 
 
-def _run(state: State, action: Action, body: DatedBody, target: Any) -> Outcome:
+def _run(state: State, action: Action, call: Call) -> Outcome:
+    day = call.body.day
     try:
-        if body.day < state.highest_day:
+        if day < state.highest_day:
             raise conflict("stale_time", "day is before the highest accepted day")
-        outcome = action.run(state, body, target)
+        outcome = action.run(state, call)
     except ApiError as refusal:
         return Outcome(refusal.status, refusal.payload, [])
-    if body.day > state.highest_day:
-        outcome.records.append(clock_record(body.day))
+    if day > state.highest_day:
+        outcome.records.append(clock_record(day))
     return outcome
 
 
@@ -174,31 +175,3 @@ def _fingerprint(path: str, document: Any) -> str:
     """Identifies path and body; formatting and field order of the JSON do not matter."""
     canonical = json.dumps([path, document], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
-
-
-# State transfer (§13)
-
-
-def _checksum(rows_json: str) -> str:
-    return hashlib.sha256(rows_json.encode("ascii")).hexdigest()
-
-
-def _write_export(rows: list[StoredRow]) -> str:
-    rows_json = encode_json(rows)
-    return f'{{"format":"{EXPORT_FORMAT}","checksum":"{_checksum(rows_json)}","rows":{rows_json}}}'
-
-
-def _read_export(raw_body: bytes) -> list[Record]:
-    """Decode an export; the checksum refuses any document that was altered or made up."""
-    document = parse_json(raw_body)
-    try:
-        if set(document) != {"format", "checksum", "rows"} or document["format"] != EXPORT_FORMAT:
-            raise ValueError("not an export")
-        if document["checksum"] != _checksum(encode_json(document["rows"])):
-            raise ValueError("checksum mismatch")
-        rows = [StoredRow(*row) for row in document["rows"]]
-        if not all(row.kind in KINDS for row in rows):
-            raise ValueError("unknown record kind")
-        return list(decode_rows(rows))
-    except (TypeError, ValueError, RecursionError):
-        raise validation_failed("the document is not an export of this service") from None
