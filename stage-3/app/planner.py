@@ -1,0 +1,24 @@
+"""Choosing a day's upgrades (§1 rules 3 and 4, §10, and the plans of stage 2).
+
+Contract: ``plan_day(state_snapshot, day, slots)`` returns the plan's upgrades. It satisfies
+rules 3 and 4, does not modify the snapshot and is a pure function of its arguments.
+
+The policy is in ``planner_lib``: bounded passes over the snapshot, with no search and no
+clock, so the same snapshot gives the same plan on any machine. Should it ever fail, the
+starting policy, which also satisfies the rules, answers instead.
+"""
+from __future__ import annotations
+
+import logging
+
+from app.domain import FleetSnapshot, Upgrade
+from app.planner_lib.policy import plan
+from app.planner_lib.starting import starting_plan
+
+
+def plan_day(state_snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
+    try:
+        return plan(state_snapshot, day, slots)
+    except Exception:  # a plan by the starting policy is better than no plan
+        logging.getLogger(__name__).exception("planner failed on day %s", day)
+        return starting_plan(state_snapshot, day, slots)
