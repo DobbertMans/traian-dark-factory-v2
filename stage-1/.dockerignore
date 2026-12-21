@@ -4,3 +4,4 @@ tests
 tests_blackbox
 tests_ui
 bench
+.venv

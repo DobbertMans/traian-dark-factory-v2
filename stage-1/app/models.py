@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.domain import Range, optional_version, parse_version
+from app.domain import Range, optional_version
 from app.errors import validation_failed
 
 ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
@@ -99,9 +99,9 @@ class RangeBody(Body):
 
     @model_validator(mode="after")
     def _ordered(self) -> RangeBody:
-        if self.introduced is not None and self.fixed is not None:
-            if parse_version(self.introduced) >= parse_version(self.fixed):
-                raise ValueError("introduced must be older than fixed")
+        bounds = self.to_domain()
+        if None not in (bounds.introduced, bounds.fixed) and bounds.introduced >= bounds.fixed:
+            raise ValueError("introduced must be older than fixed")
         return self
 
     def to_domain(self) -> Range:

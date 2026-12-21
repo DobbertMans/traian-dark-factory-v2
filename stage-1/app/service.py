@@ -108,18 +108,18 @@ def require_role(caller: Caller, *roles: str) -> None:
 def decide(state: State, request: WriteRequest) -> Decision:
     """Check a write in the order of §4 and work out its response and its records.
 
-    A request refused before the repeated-key check is not remembered; any later answer,
-    refusals included, is.
+    Every answer to a well-formed request is remembered under its key, refusals included.
+    A malformed one is refused before its key is looked at, so it does not use the key.
     """
     action = request.action
     caller = authenticate(state, request.token)
     require_role(caller, action.role)
-    target = action.find(state, request.target_id) if action.find else None
-    document = parse_json(request.raw_body)
-    body = validate_body(action.body, document)
-    key = _require_key(request.key)
+    try:
+        target = action.find(state, request.target_id) if action.find else None
+    except ApiError as refusal:
+        return _refuse_unknown_target(state, caller, request, refusal)
+    body, key, fingerprint = _parse(request)
 
-    fingerprint = _fingerprint(request.path, document)
     first = state.responses.get((caller.key, key))
     if first is not None:
         if first.fingerprint != fingerprint:
@@ -129,6 +129,27 @@ def decide(state: State, request: WriteRequest) -> Decision:
     outcome = _run(state, action, body, target)
     response = CompletedResponse(fingerprint, outcome.status, encode_json(outcome.payload))
     return Decision(response, [*outcome.records, response_record(caller, key, response)])
+
+
+def _refuse_unknown_target(
+    state: State, caller: Caller, request: WriteRequest, refusal: ApiError
+) -> Decision:
+    """Refuse at once, but remember it, so a retry is refused even if the target exists by then."""
+    try:
+        _, key, fingerprint = _parse(request)
+    except ApiError:
+        raise refusal from None
+    if (caller.key, key) in state.responses:
+        raise refusal
+    response = CompletedResponse(fingerprint, refusal.status, encode_json(refusal.payload))
+    return Decision(response, [response_record(caller, key, response)])
+
+
+def _parse(request: WriteRequest) -> tuple[DatedBody, str, str]:
+    """The validated body, the idempotency key and the request's fingerprint."""
+    document = parse_json(request.raw_body)
+    body = validate_body(request.action.body, document)
+    return body, _require_key(request.key), _fingerprint(request.path, document)
 
 
 def _run(state: State, action: Action, body: DatedBody, target: Any) -> Outcome:

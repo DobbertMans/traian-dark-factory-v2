@@ -15,7 +15,7 @@ def test_repeat_returns_the_first_response(api):
     api.release("libz", "2.0.0", day=9)
     reordered = dict(reversed(RELEASE.items()))
     again = api.post("feed", "/releases", reordered, key="k")
-    assert (again.status_code, again.content) == (first.status_code, first.content) and again.status_code == 201
+    assert (again.status_code, again.content) == (201, first.content)
     assert api.summary()["day"] == 9
 
 
@@ -30,6 +30,19 @@ def test_refusals_are_repeated(api):
     first = api.post("feed", "/releases", stale, key="s")
     assert_error(first, 409, "stale_time")
     assert api.post("feed", "/releases", stale, key="s").content == first.content
+
+
+def test_unknown_target_is_repeated(api):
+    path = "/advisories/A1/exploited"
+    first = api.post("feed", path, {"day": 0}, key="k")
+    assert_error(first, 404, "not_found")
+    assert_error(api.post("feed", path, {}, key="k2"), 404, "not_found")
+    api.advisory("A1")
+    assert_error(api.post("feed", path, {"day": 0}, key="k"), 404, "not_found")
+    assert api.post("feed", path, {"day": 0}, key="k2").status_code == 200
+    # The path is checked before the key, so a used key does not hide an unknown id.
+    assert_error(api.post("feed", "/advisories/A2/exploited", {"day": 0}, key="k2"), 404, "not_found")
+    assert_error(api.post("feed", path, {"day": 1}, key="k"), 409, "idempotency_key_reuse")
 
 
 def test_key_reuse(api):
@@ -71,7 +84,8 @@ def assert_same_service(api, export):
     assert api.exposures("x")[0]["opened_day"] == 2
     assert api.summary() == {"day": 3, "open_exposures": 1, "overdue": 0, "exploited_open": 1, "risk": 3750}
     again = api.post("ops", "/plans", {"day": 3, "slots": 5}, key="plan")
-    assert again.json()["plan"]["upgrades"] == [{"deployment_id": "d1", "package": "libz", "version": "1.2.0"}]
+    upgrade = {"deployment_id": "d1", "package": "libz", "version": "1.2.0"}
+    assert again.json()["plan"]["upgrades"] == [upgrade]
     assert_error(api.post("ops", "/plans", {"day": 3, "slots": 5}), 409, "already_planned")
     taken = {"role": "feed", "token": "tok-t1", "day": 3}
     assert_error(api.post("ops", "/tokens", taken), 409, "token_taken")
