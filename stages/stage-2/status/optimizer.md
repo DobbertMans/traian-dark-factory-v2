@@ -1,11 +1,11 @@
 # Stage 2 Status — optimizer
 
-- **State:** `a32b9d4` accepted and merged (`main @ 80909c4`, under integrated verification); a follow-up fix is offered for review
+- **State:** handed off for review; no module commits while it is under review
 - **Done:**
   - `stage-2/app/planner.py` + `planner_lib/{model,policy}.py`: shared-slot planner with yanks and freezes, starting policy as fallback (`starting.py` is builder-core's, unchanged)
   - `stage-2/bench/` + `results.json`; held-out mean 64.98, worst 41.19 against the starting policy, 0 violations
-  - Follow-up `e05a49efd1a19fd4abc8c4e500fbdba24694b2c9`: no crash when an advisory's range gap holds only yanked releases (reviewer's note); randomized multi-range test added to `stress.py`
+  - Code commit measured: `95748a1a799d6ec7cbfd878d25dfc4d9da1f3d90`
 - **In progress:** nothing
-- **Next:** lead decides whether the follow-up goes into Stage 2
+- **Next:** fix any reviewer rejection; re-run the bench if another seat lands a late backend change
 - **Note:** `d8ba0aee` on this branch is broken (undefined name); fixed in `95748a1`. The unit tests did not catch it because `plan_day` falls back to the starting policy
 - **Harness files read:** `world_1.py`, `world_2.py`, `held.py` only
