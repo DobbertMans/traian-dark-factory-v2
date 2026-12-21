@@ -1,7 +1,8 @@
 import { describeError } from "../api.js";
-import { badges, idButton } from "../components.js";
+import { badges, idButton, packageLabel } from "../components.js";
 import { day, formulaText, ID_PATTERN, num, weigh } from "../domain.js";
 import { el, field, notice, replace, skeleton, table, whileBusy } from "../dom.js";
+import { ECOSYSTEMS } from "../versions.js";
 
 const SORTS = {
   service: null,
@@ -20,9 +21,10 @@ const select = (options) => el("select", {}, options.map(([value, text]) => el("
 
 export function createExposuresView(root, ctx) {
   // All view state lives in this closure.
-  const state = { cursors: [null], page: null, deploymentId: "", limit: 50 };
+  const state = { cursors: [null], page: null, deploymentId: "", ecosystem: "", limit: 50 };
 
   const deploymentInput = el("input", { type: "text", spellcheck: "false", autocapitalize: "off" });
+  const ecosystemSelect = select([["", "All ecosystems"], ...ECOSYSTEMS.map((name) => [name, name])]);
   const limitSelect = select([["25", "25"], ["50", "50"], ["100", "100"], ["500", "500"]]);
   limitSelect.value = String(state.limit);
   const apply = el("button", { type: "submit", class: "btn btn-primary" }, "Load exposures");
@@ -36,6 +38,7 @@ export function createExposuresView(root, ctx) {
 
   const form = el("form", { class: "card row", novalidate: true },
     field("exposure-deployment", "Deployment id (optional)", deploymentInput, true),
+    field("exposure-ecosystem", "Ecosystem", ecosystemSelect),
     field("exposure-limit", "Rows per page", limitSelect),
     apply);
   const refine = el("div", { class: "row" },
@@ -45,16 +48,18 @@ export function createExposuresView(root, ctx) {
   replace(root, el("div", { class: "stack" }, form, refine, result,
     el("div", { class: "row" }, previous, next, pageLabel)));
 
+  const canRead = () => Boolean(ctx.session()) && ctx.session().role !== "feed";
+
   function reset() {
     state.cursors = [null];
     state.page = null;
-    apply.disabled = !ctx.session();
+    apply.disabled = !canRead();
     previous.disabled = true;
     next.disabled = true;
     pageLabel.textContent = "";
-    replace(result, notice(ctx.session()
+    replace(result, notice(canRead()
       ? "Press Load exposures to list what is open."
-      : "Connect with a token to list open exposures."));
+      : "Connect with an operations or team token to list open exposures."));
   }
 
   function weightCell(exposure) {
@@ -88,7 +93,7 @@ export function createExposuresView(root, ctx) {
     if (SORTS[sortSelect.value]) rows = [...rows].sort(SORTS[sortSelect.value]);
 
     if (!state.page.exposures.length) {
-      replace(result, notice("No open exposures. They appear when a scanned version falls inside a published advisory's range."));
+      replace(result, notice("No open exposures match. They appear when a scanned version falls inside a published advisory's range."));
       return;
     }
     if (!rows.length) {
@@ -98,7 +103,7 @@ export function createExposuresView(root, ctx) {
     const columns = [
       { label: "Deployment", render: (e) => idButton(e.deployment_id, `Open deployment ${e.deployment_id}`, ctx.openDeployment) },
       { label: "Advisory", render: (e) => (ops ? idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) : e.advisory_id) },
-      { label: "Package", render: (e) => e.package },
+      { label: "Package", render: packageLabel },
       { label: "Running", render: (e) => e.version },
       { label: "Opened", numeric: true, render: (e) => day(e.opened_day) },
       { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
@@ -110,7 +115,7 @@ export function createExposuresView(root, ctx) {
 
   async function load() {
     const session = ctx.session();
-    if (!session) return;
+    if (!canRead()) return;
     const after = state.cursors[state.cursors.length - 1];
     previous.disabled = true;
     next.disabled = true;
@@ -118,7 +123,7 @@ export function createExposuresView(root, ctx) {
       if (!result.querySelector("table")) replace(result, skeleton(5));
       result.setAttribute("aria-busy", "true");
       try {
-        const page = await session.api.exposures({ deploymentId: state.deploymentId, limit: state.limit, after });
+        const page = await session.api.exposures({ deploymentId: state.deploymentId, ecosystem: state.ecosystem, limit: state.limit, after });
         if (session.role === "ops") ctx.setToday((await session.api.summary()).day);
         if (ctx.session() !== session) return;
         state.page = page;
@@ -148,6 +153,7 @@ export function createExposuresView(root, ctx) {
     }
     deploymentInput.removeAttribute("aria-invalid");
     state.deploymentId = id;
+    state.ecosystem = ecosystemSelect.value;
     state.limit = Number(limitSelect.value);
     state.cursors = [null];
     load();
@@ -168,5 +174,5 @@ export function createExposuresView(root, ctx) {
   searchInput.addEventListener("input", renderRows);
 
   reset();
-  return { show: () => (ctx.session() && !state.page ? load() : undefined), reset };
+  return { show: () => (canRead() && !state.page ? load() : undefined), reset };
 }

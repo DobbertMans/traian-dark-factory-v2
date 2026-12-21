@@ -1,7 +1,8 @@
 import { allExposures } from "../api.js";
-import { badges, facts, idButton } from "../components.js";
+import { badges, ecosystemBadge, facts, idButton, packageLabel } from "../components.js";
 import { day, nextWindowDays, num } from "../domain.js";
 import { el, notice, table } from "../dom.js";
+import { createFreezeSection } from "./freeze.js";
 import { createLookup } from "./lookup.js";
 
 async function fetchRecord(ctx, session, id) {
@@ -14,7 +15,7 @@ async function fetchRecord(ctx, session, id) {
 function render(ctx, { deployment, exposures, complete }) {
   const ops = ctx.session().role === "ops";
   const today = ctx.today();
-  const openFor = (name) => exposures.filter((e) => e.package === name).length;
+  const openFor = (p) => exposures.filter((e) => e.package === p.package && e.ecosystem === p.ecosystem).length;
   const upcoming = today === null ? null : nextWindowDays(deployment.windows, today);
   return [
     el("section", { class: "card stack-s" },
@@ -27,11 +28,12 @@ function render(ctx, { deployment, exposures, complete }) {
         ["Last scan", deployment.last_scan_day === null ? "Never scanned" : day(deployment.last_scan_day)],
         ["Open exposures", `${num(exposures.length)}${complete ? "" : "+"}`],
       ])),
+    createFreezeSection(ctx.session().api, deployment.deployment_id, today),
     el("section", { class: "card" }, el("h3", {}, "Open exposures"),
       exposures.length
         ? table("Exposures of this deployment", [
           { label: "Advisory", render: (e) => (ops ? idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) : e.advisory_id) },
-          { label: "Package", render: (e) => `${e.package} ${e.version}` },
+          { label: "Package", render: (e) => el("span", {}, ecosystemBadge(e), ` ${e.package} ${e.version}`) },
           { label: "Opened", numeric: true, render: (e) => day(e.opened_day) },
           { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
           { label: "Status", render: (e) => badges(e, today) },
@@ -40,9 +42,9 @@ function render(ctx, { deployment, exposures, complete }) {
     el("section", { class: "card" }, el("h3", {}, "What it runs"),
       deployment.packages.length
         ? table("Packages from the latest scan", [
-          { label: "Package", render: (p) => p.package },
+          { label: "Package", render: packageLabel },
           { label: "Version", render: (p) => p.version },
-          { label: "Open exposures", numeric: true, render: (p) => num(openFor(p.package)) },
+          { label: "Open exposures", numeric: true, render: (p) => num(openFor(p)) },
         ], deployment.packages)
         : notice(deployment.last_scan_day === null
           ? "No scan has been reported yet. Packages appear after the first scan."
@@ -57,8 +59,8 @@ export function createDeploymentsView(root, ctx) {
     button: "Show deployment",
     noun: "a deployment",
     idle: "Enter a deployment id to see its windows, packages and open exposures.",
-    allowed: () => true,
-    denied: "",
+    allowed: (session) => session.role !== "feed",
+    denied: "Deployments are readable by operations and team tokens only.",
     fetchRecord: (session, id) => fetchRecord(ctx, session, id),
     render: (record) => render(ctx, record),
   });

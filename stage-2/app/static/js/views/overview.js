@@ -1,5 +1,5 @@
 import { describeError, eachExposurePage } from "../api.js";
-import { badges, idButton } from "../components.js";
+import { badges, ecosystemBadge, idButton } from "../components.js";
 import { day, num } from "../domain.js";
 import { el, notice, replace, skeleton, table, whileBusy } from "../dom.js";
 
@@ -63,7 +63,7 @@ export function createOverviewView(root, ctx) {
           ? table(`Overdue or exploited: overdue first, then earliest fix-by. ${basis}`, [
             { label: "Deployment", render: (e) => idButton(e.deployment_id, `Open deployment ${e.deployment_id}`, ctx.openDeployment) },
             { label: "Advisory", render: (e) => idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) },
-            { label: "Package", render: (e) => `${e.package} ${e.version}` },
+            { label: "Package", render: (e) => el("span", {}, ecosystemBadge(e), ` ${e.package} ${e.version}`) },
             { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
             { label: "Status", render: (e) => badges(e, today) },
           ], tally.urgent)

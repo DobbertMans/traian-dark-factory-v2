@@ -7,7 +7,13 @@ import { createDeploymentsView } from "./views/deployments.js";
 import { createExposuresView } from "./views/exposures.js";
 import { createOverviewView } from "./views/overview.js";
 import { createPlansView } from "./views/plans.js";
+import { createReleasesView } from "./views/releases.js";
 
+const CONNECTED = {
+  ops: "Connected as operations.",
+  team: "Connected as a team: you see your own deployments.",
+  feed: "Feed token entered. It is checked when you yank a release.",
+};
 const byId = (id) => document.getElementById(id);
 const app = { session: null, today: null };
 
@@ -25,6 +31,7 @@ const factories = {
   deployments: createDeploymentsView,
   advisories: createAdvisoriesView,
   plans: createPlansView,
+  releases: createReleasesView,
 };
 const views = Object.fromEntries(Object.entries(factories).map(([name, create]) =>
   [name, create(byId(`view-${name}`).querySelector("[data-root]"), ctx)]));
@@ -92,16 +99,17 @@ async function connect(event) {
     const api = createApi(token);
     try {
       // The cheapest call each role is allowed to make, to verify the token.
+      // The feed can read nothing, so its token is checked when it is first used.
       if (role === "ops") await api.summary();
-      else await api.exposures({ limit: 1 });
+      else if (role === "team") await api.exposures({ limit: 1 });
     } catch (error) {
       setSession(null);
       setStatus(describeError(error), "error");
       return;
     }
     setSession({ api, role });
-    setStatus(role === "ops" ? "Connected as operations." : "Connected as a team: you see your own deployments.");
-    if (role === "team" && currentView() === "overview") navigate("exposures");
+    setStatus(CONNECTED[role]);
+    if (role !== "ops" && currentView() === "overview") navigate(role === "team" ? "exposures" : "releases");
     else views[currentView()].show();
   });
 }

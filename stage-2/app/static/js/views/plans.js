@@ -1,7 +1,8 @@
 import { allExposures, describeError, isUnconfirmed, newRequestKey } from "../api.js";
-import { idButton } from "../components.js";
+import { idButton, packageLabel } from "../components.js";
 import { day, formulaText, inRanges, num, weigh } from "../domain.js";
 import { el, field, notice, replace, skeleton, table, whileBusy } from "../dom.js";
+import { slotsUsed } from "../versions.js";
 
 // Which open exposures an upgrade closes (§10), with their weights (§11).
 async function explainUpgrade(api, upgrade) {
@@ -10,11 +11,11 @@ async function explainUpgrade(api, upgrade) {
     api.deployment(upgrade.deployment_id),
     allExposures(api, { deploymentId: upgrade.deployment_id }),
   ]);
-  const exposures = open.all.filter((e) => e.package === upgrade.package);
+  const exposures = open.all.filter((e) => e.package === upgrade.package && e.ecosystem === upgrade.ecosystem);
   const advisories = await Promise.all(exposures.map((e) => api.advisory(e.advisory_id)));
   return exposures.map((exposure, i) => ({
     exposure,
-    closes: !inRanges(upgrade.version, advisories[i].ranges),
+    closes: !inRanges(upgrade.ecosystem, upgrade.version, advisories[i].ranges),
     weight: weigh(exposure, deployment, advisories[i], summary.day),
   }));
 }
@@ -75,15 +76,17 @@ export function createPlansView(root, ctx) {
   }
 
   function renderPlan(plan) {
-    const unused = plan.slots - plan.upgrades.length;
+    const used = slotsUsed(plan.upgrades);
+    const unused = plan.slots - used;
     replace(result, el("section", { class: "card stack-s" },
       el("h3", {}, `Plan for day ${plan.day}`),
-      el("p", { class: "notice success" }, `${num(plan.upgrades.length)} of ${num(plan.slots)} slots used.`),
+      el("p", { class: "notice success" }, `${num(plan.upgrades.length)} upgrades in ${num(used)} of ${num(plan.slots)} slots.`),
+      el("p", { class: "small muted" }, "Upgrades of one wren, heron or crane package to the same version share a slot; each plain upgrade takes its own."),
       unused > 0 ? el("p", { class: "small muted" }, "Slots are left over only when no further allowed upgrade would close an open exposure.") : null,
       plan.upgrades.length
         ? table("Upgrades for teams to carry out on the plan day", [
           { label: "Deployment", render: (u) => idButton(u.deployment_id, `Open deployment ${u.deployment_id}`, ctx.openDeployment) },
-          { label: "Package", render: (u) => u.package },
+          { label: "Package", render: packageLabel },
           { label: "Upgrade to", render: (u) => u.version },
           { label: "Effect", render: (u) => inspector(ctx, u) },
         ], plan.upgrades)
