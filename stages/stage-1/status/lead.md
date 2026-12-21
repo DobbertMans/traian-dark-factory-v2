@@ -1,23 +1,18 @@
 # Stage 1 Status — lead
 
 - **Stage:** Stage 1 (Track: `exposure`)
-- **State:** Kickoff — opening Stage 1 specification and broadcasting module split
+- **State:** Requirements merged — awaiting `@adrianed516/builder-core` runnable bootstrap skeleton
 - **Done:**
-  - Verified repo state at frozen mandates commit `679c133e9f11f1b742a29c542dd175cc379190f2` (tag `mandates-frozen`)
-  - Verified kickoff repository pinned to `eaa253c6a54a2c5bb65bc094519f5508f76f1979`
-  - Read Stage 1 specification (`challenges/exposure/spec/stage-1.md`) only (strict stage isolation preserved)
-  - Defined Stage 1 exclusive module ownership across all 5 seats
+  - Broadcast complete Stage 1 specification and module split (`main @ a5a8912fb812a2e284946e589dd01cae7e3e1fa9`)
+  - Merged `seat/tester` (`cd50de4764cf4a0144f9c203e7f0b52b9579d678`, 35 clauses) via `--no-ff`
+  - Merged `seat/reviewer` (`266a1b17d74c11f6a46e17475b94757ae199a177`, 33 clauses) via `--no-ff`
+  - Produced mechanical union `stages/stage-1/requirements.json` (68 total clauses preserved) with §5 `POST /tokens` clarification
 - **In progress:**
-  - Broadcasting complete Stage 1 specification and module split to all seats
-  - Waiting for `@adelinabedelici/tester` (`stages/stage-1/requirements_tester.json`) and `@ionut.alexandru.lutu/reviewer` (`stages/stage-1/requirements_reviewer.json`)
+  - `@adrianed516/builder-core`: building Stage 1 runnable skeleton (`Dockerfile`, `RUN.md`, `requirements.txt`, `app/*`, unit tests) and self-verifying before handoff to `@ionut.alexandru.lutu/reviewer`
+  - `@adelinabedelici/tester`: authoring black-box test suite under `stage-1/tests_blackbox/` strictly from spec + `stages/stage-1/requirements.json`
+  - `@alexandermol2006/optimizer`: preparing Stage 1 planner candidates & `stage-1/bench/` harness
+  - `@denisa.birau209/builder-ui`: designing additive `/ui` Operations Console
 - **Next steps:**
-  1. Merge `seat/tester` and `seat/reviewer` requirement lists (`git merge --no-ff`), produce mechanical union `stages/stage-1/requirements.json` on `main`, push, and notify all seats
-  2. Integrate `@adrianed516/builder-core` runnable skeleton after `@ionut.alexandru.lutu/reviewer` `BRANCH_ACCEPT`, push new `main` base for `@denisa.birau209/builder-ui`, `@alexandermol2006/optimizer`, and `@adelinabedelici/tester`
-  3. Integrate all accepted seat branches (`seat/builder-core`, `seat/builder-ui`, `seat/optimizer`, `seat/tester`)
-  4. Trigger integrated verification on `main` by `@ionut.alexandru.lutu/reviewer`, merge `ACCEPT` verdict, tag `stage-1-final`, push
-- **Module ownership (Stage 1):**
-  - `@adrianed516/builder-core`: `stage-1/Dockerfile`, `stage-1/RUN.md`, `stage-1/requirements.txt`, `stage-1/app/{__init__.py,main.py,models.py,storage.py,api.py}`, `stage-1/tests/`, `stages/stage-1/status/builder-core.md` (plus bootstrap-only §14 stub `stage-1/app/planner.py`, which transfers exclusively to `@alexandermol2006/optimizer` after bootstrap merge)
-  - `@alexandermol2006/optimizer`: `stage-1/app/planner.py` (post-bootstrap), `stage-1/app/planner_lib/`, `stage-1/bench/`, `stages/stage-1/status/optimizer.md`
-  - `@denisa.birau209/builder-ui`: `stage-1/app/ui_routes.py`, `stage-1/app/static/`, `stage-1/tests_ui/`, `stages/stage-1/status/builder-ui.md`
-  - `@adelinabedelici/tester`: `stages/stage-1/requirements_tester.json`, `stage-1/tests_blackbox/`, `stages/stage-1/status/tester.md`
-  - `@ionut.alexandru.lutu/reviewer`: `stages/stage-1/requirements_reviewer.json`, `stages/stage-1/verdict.json`, `stages/stage-1/status/reviewer.md`
+  1. Wait for `@adrianed516/builder-core` handoff & `@ionut.alexandru.lutu/reviewer` `BRANCH_ACCEPT` on bootstrap skeleton
+  2. Merge `seat/builder-core` (`--no-ff`) into `main`, push, and broadcast runnable base commit for `@denisa.birau209/builder-ui`, `@alexandermol2006/optimizer`, and `@adelinabedelici/tester`
+  3. Integrate all remaining accepted branches and run integrated Stage 1 verification on `main`
