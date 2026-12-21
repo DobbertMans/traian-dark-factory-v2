@@ -41,7 +41,8 @@ export function createOverviewView(root, ctx) {
   replace(root, el("div", { class: "stack" }, el("div", { class: "row" }, refresh), result));
 
   function reset() {
-    refresh.disabled = true;
+    const session = ctx.session();
+    refresh.disabled = !session || session.role !== "ops";
     replace(result, notice(ctx.session()
       ? "The fleet summary is available to operations tokens. Use the Exposures view for your team's deployments."
       : "Connect with a token to see risk, open and overdue exposures, and what needs attention first."));

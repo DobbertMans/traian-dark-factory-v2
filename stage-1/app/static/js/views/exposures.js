@@ -28,7 +28,7 @@ export function createExposuresView(root, ctx) {
   const apply = el("button", { type: "submit", class: "btn btn-primary" }, "Load exposures");
   const statusSelect = select([["all", "All statuses"], ["attention", "Overdue or exploited"], ["overdue", "Overdue"], ["exploited", "Exploited"]]);
   const searchInput = el("input", { type: "search" });
-  const sortSelect = select([["service", "Deployment, advisory"], ["fixBy", "Fix-by soonest"], ["opened", "Recently opened"], ["package", "Package name"]]);
+  const sortSelect = select([["service", "Id order"], ["fixBy", "Fix-by soonest"], ["opened", "Recently opened"], ["package", "Package name"]]);
   const previous = el("button", { type: "button", class: "btn" }, "Previous page");
   const next = el("button", { type: "button", class: "btn" }, "Next page");
   const pageLabel = el("p", { class: "small muted", role: "status" });

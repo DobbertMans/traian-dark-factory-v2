@@ -37,7 +37,7 @@ input, select, .btn {
 .notice.error { border: 1px solid var(--danger); background: var(--danger-bg); color: var(--danger); }
 .notice.success { border: 1px solid var(--ok); background: var(--ok-bg); color: var(--ok); }
 .notice.info { border-style: solid; }
-.result { min-height: 12rem; align-content: start; }
+.result { min-height: 8rem; align-content: start; }
 .skeleton { display: grid; gap: var(--s2); }
 .skeleton span { display: block; height: var(--target); border-radius: var(--radius); background: var(--surface-2); }
 
@@ -75,16 +75,16 @@ input, select, .btn {
 table { width: 100%; border-collapse: collapse; }
 caption { text-align: left; font-size: var(--fs-s); color: var(--muted); padding-bottom: var(--s2); }
 th, td { padding: var(--s2); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); }
-th { font-size: var(--fs-s); color: var(--muted); }
+th { font-size: var(--fs-s); color: var(--muted); overflow-wrap: normal; white-space: nowrap; }
+td .stack-s { justify-items: start; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 899px) {
   table, tbody, tr, td, caption { display: block; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  tr { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: var(--s3); padding: var(--s2); }
-  td { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); border: 0; padding: var(--s1); text-align: right; }
-  td::before { content: attr(data-label); font-size: var(--fs-s); color: var(--muted); text-align: left; flex: none; }
-  td.detail-cell { display: block; text-align: left; }
-  td.detail-cell::before { content: none; }
+  tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: var(--s3); padding: var(--s3); }
+  td, td.num { display: grid; align-content: start; justify-items: start; border: 0; padding: 0; text-align: left; }
+  td::before { content: attr(data-label); font-size: var(--fs-s); color: var(--muted); }
+  td:has(.stack-s), td:has(div > button) { grid-column: 1 / -1; }
   .field { flex: 1 1 100%; }
   .bars li { grid-template-columns: minmax(0, 1fr) 4.5rem; }
   .bars meter { grid-column: 1 / -1; grid-row: 2; }
