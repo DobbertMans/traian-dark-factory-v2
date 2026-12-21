@@ -1,16 +1,16 @@
-import { describeError, isUnconfirmed, newRequestKey } from "../api.js";
+import { allExposures, describeError, isUnconfirmed, newRequestKey } from "../api.js";
 import { idButton } from "../components.js";
 import { day, formulaText, inRanges, num, weigh } from "../domain.js";
 import { el, field, notice, replace, skeleton, table, whileBusy } from "../dom.js";
 
 // Which open exposures an upgrade closes (§10), with their weights (§11).
 async function explainUpgrade(api, upgrade) {
-  const [summary, deployment, page] = await Promise.all([
+  const [summary, deployment, open] = await Promise.all([
     api.summary(),
     api.deployment(upgrade.deployment_id),
-    api.exposures({ deploymentId: upgrade.deployment_id, limit: 500 }),
+    allExposures(api, { deploymentId: upgrade.deployment_id }),
   ]);
-  const exposures = page.exposures.filter((e) => e.package === upgrade.package);
+  const exposures = open.all.filter((e) => e.package === upgrade.package);
   const advisories = await Promise.all(exposures.map((e) => api.advisory(e.advisory_id)));
   return exposures.map((exposure, i) => ({
     exposure,

@@ -34,6 +34,27 @@ export function newRequestKey() {
 // True when the outcome is unknown, so a repeat must reuse the same key.
 export const isUnconfirmed = (error) => error instanceof ApiError && (error.status === 0 || error.status >= 500);
 
+// Follows the `after` cursor (§9) through every page, handing each to `onPage`.
+// The page cap only guards against a cursor that never ends.
+export async function eachExposurePage(api, { deploymentId } = {}, onPage, maxPages = 400) {
+  let after = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    const result = await api.exposures({ deploymentId, limit: 500, after });
+    const last = result.exposures[result.exposures.length - 1];
+    const more = result.has_more && Boolean(last);
+    if (onPage(result.exposures) === false) return false;
+    if (!more) return true;
+    after = `${last.deployment_id}/${last.advisory_id}`;
+  }
+  return false;
+}
+
+export async function allExposures(api, filter) {
+  const all = [];
+  const complete = await eachExposurePage(api, filter, (rows) => { all.push(...rows); });
+  return { all, complete };
+}
+
 export function createApi(token) {
   async function request(path, { method = "GET", body, headers = {} } = {}) {
     const init = { method, headers: { ...headers }, cache: "no-store" };

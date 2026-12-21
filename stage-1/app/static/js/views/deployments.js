@@ -1,24 +1,14 @@
+import { allExposures } from "../api.js";
 import { badges, facts, idButton } from "../components.js";
 import { day, nextWindowDays, num } from "../domain.js";
 import { el, notice, table } from "../dom.js";
 import { createLookup } from "./lookup.js";
 
-const MAX_PAGES = 4;
-
 async function fetchRecord(ctx, session, id) {
   const deployment = await session.api.deployment(id);
-  const exposures = [];
-  let after = null;
-  let more = true;
-  for (let page = 0; page < MAX_PAGES && more; page += 1) {
-    const chunk = await session.api.exposures({ deploymentId: id, limit: 500, after });
-    exposures.push(...chunk.exposures);
-    const last = chunk.exposures[chunk.exposures.length - 1];
-    more = chunk.has_more && Boolean(last);
-    if (last) after = `${last.deployment_id}/${last.advisory_id}`;
-  }
+  const { all: exposures, complete } = await allExposures(session.api, { deploymentId: id });
   if (session.role === "ops") ctx.setToday((await session.api.summary()).day);
-  return { deployment, exposures, complete: !more };
+  return { deployment, exposures, complete };
 }
 
 function render(ctx, { deployment, exposures, complete }) {
