@@ -2,38 +2,45 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
 
 from app import operations as ops
-from app.errors import not_found, validation_failed
+from app.domain import Exposure
+from app.errors import validation_failed
 from app.models import (
     ID_PATTERN,
     AdvisoryBody,
     ChangeBody,
     ExploitedBody,
+    FreezeBody,
     PlanBody,
     ReleaseBody,
     ScanBody,
     TokenBody,
+    YankBody,
 )
-from app.operations import find_advisory, find_deployment
+from app.operations import find_advisory, find_deployment, find_visible_deployment
 from app.service import Action, Service, WriteRequest, authenticate, require_role
 from app.state import Caller, State
 from app.storage import encode_json
+from app.versions import ECOSYSTEMS
 from app.views import advisory_view, deployment_view, exposure_view
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
-GIVE_TOKEN = Action("ops", TokenBody, ops.give_token)
-PUBLISH_RELEASE = Action("feed", ReleaseBody, ops.publish_release)
-PUBLISH_ADVISORY = Action("feed", AdvisoryBody, ops.publish_advisory)
-FLAG_EXPLOITED = Action("feed", ExploitedBody, ops.flag_exploited, find_advisory)
-REPORT_SCAN = Action("scanner", ScanBody, ops.report_scan, find_deployment)
-CHANGE_DEPLOYMENT = Action("ops", ChangeBody, ops.change_deployment, find_deployment)
-MAKE_PLAN = Action("ops", PlanBody, ops.make_plan)
+GIVE_TOKEN = Action(("ops",), TokenBody, ops.give_token)
+PUBLISH_RELEASE = Action(("feed",), ReleaseBody, ops.publish_release)
+YANK_RELEASE = Action(("feed",), YankBody, ops.yank_release)
+PUBLISH_ADVISORY = Action(("feed",), AdvisoryBody, ops.publish_advisory)
+FLAG_EXPLOITED = Action(("feed",), ExploitedBody, ops.flag_exploited, find_advisory)
+REPORT_SCAN = Action(("scanner",), ScanBody, ops.report_scan, find_deployment)
+CHANGE_DEPLOYMENT = Action(("ops",), ChangeBody, ops.change_deployment, find_deployment)
+FREEZE_DEPLOYMENT = Action(("team", "ops"), FreezeBody, ops.freeze_deployment)
+MAKE_PLAN = Action(("ops",), PlanBody, ops.make_plan)
 
 router = APIRouter()
 
@@ -77,13 +84,6 @@ def _reader(request: Request, *roles: str) -> tuple[State, Caller]:
     return state, caller
 
 
-def _require_visible(state: State, caller: Caller, deployment_id: str) -> None:
-    """Another team's deployment is as unknown to a team as one that does not exist (§5)."""
-    deployment = find_deployment(state, deployment_id)
-    if caller.role == "team" and deployment.team_id != caller.team_id:
-        raise not_found("unknown deployment")
-
-
 # Service and state transfer
 
 
@@ -122,6 +122,11 @@ async def publish_release(request: Request) -> Response:
     return await _write(request, PUBLISH_RELEASE)
 
 
+@router.post("/yanks")
+async def yank_release(request: Request) -> Response:
+    return await _write(request, YANK_RELEASE)
+
+
 @router.post("/advisories")
 async def publish_advisory(request: Request) -> Response:
     return await _write(request, PUBLISH_ADVISORY)
@@ -142,6 +147,11 @@ async def change_deployment(request: Request, deployment_id: str) -> Response:
     return await _write(request, CHANGE_DEPLOYMENT, deployment_id)
 
 
+@router.post("/freezes")
+async def freeze_deployment(request: Request) -> Response:
+    return await _write(request, FREEZE_DEPLOYMENT)
+
+
 @router.post("/plans")
 async def make_plan(request: Request) -> Response:
     return await _write(request, MAKE_PLAN)
@@ -160,9 +170,8 @@ async def get_advisory(request: Request, advisory_id: str) -> Response:
 @router.get("/deployments/{deployment_id}")
 async def get_deployment(request: Request, deployment_id: str) -> Response:
     state, caller = _reader(request, "team", "ops")
-    _require_visible(state, caller, deployment_id)
-    view = deployment_view(state.deployments[deployment_id])
-    return json_response(encode_json({"deployment": view}))
+    deployment = find_visible_deployment(state, caller, deployment_id)
+    return json_response(encode_json({"deployment": deployment_view(deployment)}))
 
 
 @router.get("/exposures")
@@ -170,13 +179,16 @@ async def list_exposures(request: Request) -> Response:
     state, caller = _reader(request, "team", "ops")
     limit = _parse_limit(request.query_params.get("limit"))
     after = _parse_after(request.query_params.get("after"))
+    ecosystem = _parse_ecosystem(request.query_params.get("ecosystem"))
     deployment_id = request.query_params.get("deployment_id")
     if deployment_id is None:
         deployment_ids = state.deployment_ids(caller.team_id)
     else:
-        _require_visible(state, caller, deployment_id)
-        deployment_ids = [deployment_id]
-    return json_response(encode_json(_exposure_page(state, deployment_ids, after, limit)))
+        deployment_ids = [find_visible_deployment(state, caller, deployment_id).deployment_id]
+    exposures = state.exposures_after(deployment_ids, after)
+    if ecosystem is not None:
+        exposures = (e for e in exposures if state.ecosystem_of(e) == ecosystem)
+    return json_response(encode_json(_exposure_page(state, exposures, limit)))
 
 
 @router.get("/summary")
@@ -185,11 +197,9 @@ async def get_summary(request: Request) -> Response:
     return json_response(encode_json(state.summary()._asdict()))
 
 
-def _exposure_page(
-    state: State, deployment_ids: Any, after: tuple[str, str] | None, limit: int
-) -> dict[str, Any]:
-    page = []
-    for exposure in state.exposures_after(deployment_ids, after):
+def _exposure_page(state: State, exposures: Iterable[Exposure], limit: int) -> dict[str, Any]:
+    page: list[dict[str, Any]] = []
+    for exposure in exposures:
         if len(page) == limit:
             return {"exposures": page, "has_more": True}
         page.append(exposure_view(state, exposure))
@@ -202,6 +212,12 @@ def _parse_limit(text: str | None) -> int:
     if not re.fullmatch(r"[0-9]{1,9}", text) or not 1 <= int(text) <= MAX_LIMIT:
         raise validation_failed(f"limit must be an integer from 1 to {MAX_LIMIT}")
     return int(text)
+
+
+def _parse_ecosystem(text: str | None) -> str | None:
+    if text is not None and text not in ECOSYSTEMS:
+        raise validation_failed(f"ecosystem must be one of {', '.join(ECOSYSTEMS)}")
+    return text
 
 
 def _parse_after(text: str | None) -> tuple[str, str] | None:
