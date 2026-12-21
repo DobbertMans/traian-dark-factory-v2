@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import itertools
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.main import create_app  # noqa: E402
+
+RESET = {
+    "teams": [{"team_id": "t1", "token": "tok-t1"}, {"team_id": "t2", "token": "tok-t2"}],
+    "deployments": [
+        {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [0, 3]},
+        {"deployment_id": "d2", "team_id": "t2", "criticality": 5, "windows": [1]},
+        {"deployment_id": "d10", "team_id": "t1", "criticality": 1, "windows": [6, 0]},
+    ],
+    "feed_token": "tok-feed",
+    "scanner_token": "tok-scanner",
+    "ops_token": "tok-ops",
+}
+
+
+class Api:
+    """A caller-aware client; every write gets a fresh idempotency key unless one is given."""
+
+    def __init__(self, http: TestClient) -> None:
+        self.http = http
+        self._keys = itertools.count()
+
+    def post(self, who, path, body, key=None, **kwargs):
+        headers = {"Authorization": f"Bearer tok-{who}", "Idempotency-Key": key or f"k{next(self._keys)}"}
+        return self.http.post(path, json=body, headers=headers, **kwargs)
+
+    def get(self, who, path, **params):
+        return self.http.get(path, params=params, headers={"Authorization": f"Bearer tok-{who}"})
+
+    def reset(self, body=None):
+        response = self.http.post("/_test/reset", json=RESET if body is None else body)
+        assert response.status_code == 204, response.text
+
+    def release(self, package, version, day=0):
+        response = self.post("feed", "/releases", {"package": package, "version": version, "day": day})
+        assert response.status_code == 201, response.text
+
+    def advisory(self, advisory_id, package="libz", introduced=None, fixed=None, severity=75, day=0):
+        body = {
+            "advisory_id": advisory_id,
+            "package": package,
+            "ranges": [{"introduced": introduced, "fixed": fixed}],
+            "severity": severity,
+            "likelihood": 100,
+            "day": day,
+        }
+        response = self.post("feed", "/advisories", body)
+        assert response.status_code == 201, response.text
+
+    def scan(self, deployment_id, day=0, **packages):
+        listed = [{"package": p, "version": v} for p, v in packages.items()]
+        path = f"/deployments/{deployment_id}/scans"
+        response = self.post("scanner", path, {"day": day, "packages": listed})
+        assert response.status_code == 200, response.text
+        return response.json()["deployment"]
+
+    def exposures(self, who="ops", **params):
+        response = self.get(who, "/exposures", **params)
+        assert response.status_code == 200, response.text
+        return response.json()["exposures"]
+
+    def summary(self):
+        return self.get("ops", "/summary").json()
+
+
+def assert_error(response, status, code):
+    assert (response.status_code, response.json()["error"]["code"]) == (status, code), response.text
+    assert set(response.json()) == {"error"}
+    assert set(response.json()["error"]) == {"code", "message"}
+
+
+@pytest.fixture
+def data_dir(tmp_path):
+    return tmp_path
+
+
+@pytest.fixture
+def api(data_dir):
+    with TestClient(create_app(data_dir)) as http:
+        client = Api(http)
+        client.reset()
+        yield client
+
+
+@pytest.fixture
+def fleet(api):
+    """libz 1.0.0 to 2.0.0 released, d1 and d2 scanned with 1.0.0 on day 0."""
+    for version in ("1.0.0", "1.2.0", "1.10.0", "2.0.0"):
+        api.release("libz", version)
+    api.scan("d1", libz="1.0.0")
+    api.scan("d2", libz="1.0.0")
+    return api
