@@ -63,7 +63,8 @@ function navigate(name) {
 }
 
 function setSession(session) {
-  app.session = session;
+  // The API lists no freezes or yanks, so a session remembers the ones it made.
+  app.session = session && { freezes: [], yanks: [], ...session };
   app.today = null;
   for (const view of Object.values(views)) view.reset();
 }

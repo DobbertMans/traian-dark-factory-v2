@@ -28,7 +28,7 @@ function render(ctx, { deployment, exposures, complete }) {
         ["Last scan", deployment.last_scan_day === null ? "Never scanned" : day(deployment.last_scan_day)],
         ["Open exposures", `${num(exposures.length)}${complete ? "" : "+"}`],
       ])),
-    createFreezeSection(ctx.session().api, deployment.deployment_id, today),
+    createFreezeSection(ctx.session(), deployment.deployment_id, today),
     el("section", { class: "card" }, el("h3", {}, "Open exposures"),
       exposures.length
         ? table("Exposures of this deployment", [

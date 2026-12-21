@@ -1,5 +1,5 @@
 // Yank a release (stage 2, "Yanked releases"): feed tokens only.
-import { el, field, notice, replace } from "../dom.js";
+import { el, field, notice, replace, table } from "../dom.js";
 import { createChangeForm, wholeNumber } from "../forms.js";
 import { ECOSYSTEMS } from "../versions.js";
 
@@ -16,6 +16,15 @@ export function createReleasesView(root, ctx) {
     const name = el("input", { type: "text", spellcheck: "false", autocapitalize: "off" });
     const version = el("input", { type: "text", spellcheck: "false", autocapitalize: "off", maxlength: "64" });
     const dayInput = el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
+    const made = el("div", {});
+    const renderMade = () => replace(made, session.yanks.length
+      ? table("Yanked in this session (the service does not list earlier ones)", [
+        { label: "Ecosystem", render: (y) => y.ecosystem },
+        { label: "Package", render: (y) => y.package },
+        { label: "Version", render: (y) => y.version },
+        { label: "Day", numeric: true, render: (y) => String(y.day) },
+      ], session.yanks)
+      : notice("Releases you yank here are listed for review."));
     const form = createChangeForm({
       fields: [field("yank-ecosystem", "Ecosystem", ecosystem), field("yank-package", "Package", name, true),
         field("yank-version", "Version", version), field("yank-day", "Day", dayInput)],
@@ -28,10 +37,16 @@ export function createReleasesView(root, ctx) {
         }
         return { body: { ecosystem: ecosystem.value, package: name.value.trim(), version: version.value.trim(), day } };
       },
-      send: session.api.yank,
+      send: async (body, key) => {
+        const yank = await session.api.yank(body, key);
+        session.yanks.push(yank);
+        renderMade();
+        return yank;
+      },
       done: (yank) => `Yanked ${yank.ecosystem} ${yank.package} ${yank.version} on day ${yank.day}.`,
     });
-    replace(root, el("section", { class: "card stack-s" }, el("h3", {}, "Yank a release"), form));
+    renderMade();
+    replace(root, el("section", { class: "card stack-s" }, el("h3", {}, "Yank a release"), form, made));
   }
 
   reset();
