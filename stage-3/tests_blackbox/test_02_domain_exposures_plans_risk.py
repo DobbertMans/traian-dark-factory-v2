@@ -41,6 +41,7 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
                     "package": pkg,
                     "version": ver,
                     "day": day,
+                    "requires": [],
                 }
             },
         )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper script to populate realistic, non-trivial Stage 2 multi-ecosystem state via HTTP API."""
+"""Helper script to populate realistic, non-trivial Stage 3 multi-ecosystem state via HTTP API."""
 from __future__ import annotations
 
 import argparse
@@ -44,17 +44,35 @@ def seed_populated_state(base_url: str) -> None:
     if res.status != 204:
         raise RuntimeError(f"reset failed: {res.status} {res.text}")
 
-    # Publish 20 (ecosystem, package) pairs across all 4 ecosystems with 5 versions each on day 0
+    # Publish 20 (ecosystem, package) pairs across all 4 ecosystems with 5 versions each on day 0.
+    # Packages p >= 4 require base package pkg-(p%4) in the same ecosystem so via and Rule 3/4 are populated.
     for p in range(20):
         eco = ECOSYSTEMS[p % 4]
         pkg = f"pkg-{p:02d}"
-        for ver in _ECO_VERSIONS[eco]:
+        vers = _ECO_VERSIONS[eco]
+        base_pkg = f"pkg-{p % 4:02d}"
+        for idx, ver in enumerate(vers):
+            body: dict[str, object] = {
+                "ecosystem": eco,
+                "package": pkg,
+                "version": ver,
+                "day": 0,
+            }
+            if p >= 4:
+                if idx < 4:
+                    body["requires"] = [
+                        {"package": base_pkg, "range": {"introduced": vers[0], "fixed": vers[4]}}
+                    ]
+                else:
+                    body["requires"] = [
+                        {"package": base_pkg, "range": {"introduced": vers[4], "fixed": None}}
+                    ]
             r = client.request(
                 "POST",
                 "/releases",
                 token="tok-feed",
                 idempotency_key=new_key("seed-rel"),
-                json_body={"ecosystem": eco, "package": pkg, "version": ver, "day": 0},
+                json_body=body,
             )
             if r.status != 201:
                 raise RuntimeError(f"release failed: {r.status} {r.text}")
@@ -109,14 +127,21 @@ def seed_populated_state(base_url: str) -> None:
         if r.status != 200:
             raise RuntimeError(f"exploited failed: {r.status} {r.text}")
 
-    # Scan all 60 deployments with 10 packages each across ecosystems on day 3
+    # Scan all 60 deployments with 10 packages each across ecosystems on day 3 (including base pkg-00..03)
     for i in range(60):
-        pkgs = []
-        for j in range(10):
-            p = (i + j) % 20
+        pkgs_map: dict[tuple[str, str], str] = {}
+        for base_idx in range(4):
+            eco = ECOSYSTEMS[base_idx]
+            pkgs_map[(eco, f"pkg-{base_idx:02d}")] = _ECO_VERSIONS[eco][i % 3]
+        for j in range(4, 12):
+            p = (i + j) % 16 + 4
             eco = ECOSYSTEMS[p % 4]
             ver = _ECO_VERSIONS[eco][(i + j) % 4]
-            pkgs.append({"ecosystem": eco, "package": f"pkg-{p:02d}", "version": ver})
+            pkgs_map[(eco, f"pkg-{p:02d}")] = ver
+        pkgs = [
+            {"ecosystem": eco, "package": pkg, "version": ver}
+            for (eco, pkg), ver in sorted(pkgs_map.items())
+        ]
         r = client.request(
             "POST",
             f"/deployments/d-{i:03d}/scans",
@@ -139,7 +164,19 @@ def seed_populated_state(base_url: str) -> None:
         if rf.status != 201:
             raise RuntimeError(f"freeze failed: {rf.status} {rf.text}")
 
-    # Advance to day 15 with a plan so some exposures may be overdue / frozen / shared-slot planned
+    # Historical deployment change on day 6 & re-scan subset on day 10 for rich as_of history
+    for i in range(0, 10):
+        rc = client.request(
+            "POST",
+            f"/deployments/d-{i:03d}/changes",
+            token="tok-ops",
+            idempotency_key=new_key("seed-chg"),
+            json_body={"day": 6, "criticality": 5},
+        )
+        if rc.status != 200:
+            raise RuntimeError(f"change failed: {rc.status} {rc.text}")
+
+    # Advance to day 15 with a plan
     r_plan = client.request(
         "POST",
         "/plans",
@@ -152,7 +189,7 @@ def seed_populated_state(base_url: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Seed populated Stage 2 state.")
+    parser = argparse.ArgumentParser(description="Seed populated Stage 3 state.")
     parser.add_argument("--base-url", required=True)
     args = parser.parse_args()
     seed_populated_state(args.base_url)
