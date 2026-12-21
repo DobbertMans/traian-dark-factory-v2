@@ -1,42 +1,44 @@
-"""The starting policy of §14, with the slots, yanks and freezes of stage 2."""
+"""The starting policy: §14 with the shared slots, yanks and freezes of stage 2."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterator
 
-from app.domain import Advisory, FleetSnapshot, Upgrade, exposure_weight
-from app.versions import Version
+from app.domain import Advisory, Deployment, FleetSnapshot, Upgrade, exposure_weight
 
 
 def starting_plan(snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
-    """Take the ranked fixes in order, each that still fits: a fix that shares a slot already
-    taken fits even when no slot is left."""
+    """Walk the exposures, heaviest first, adding the oldest fix that still fits the slots."""
     chosen: dict[tuple[str, object], Upgrade] = {}
     taken: set[tuple[object, ...]] = set()
-    for upgrade in _ranked_fixes(snapshot, day):
-        target = (upgrade.deployment_id, upgrade.package)
-        if target not in chosen and (upgrade.slot in taken or len(taken) < slots):
-            chosen[target] = upgrade
-            taken.add(upgrade.slot)
+    for deployment, advisory in _ranked_exposures(snapshot, day):
+        target = (deployment.deployment_id, advisory.package)
+        if target in chosen:
+            continue
+        for upgrade in _fixes(snapshot, deployment, advisory):
+            if len(taken) < slots or upgrade.slot in taken:
+                chosen[target] = upgrade
+                taken.add(upgrade.slot)
+                break
     return list(chosen.values())
 
 
-def _ranked_fixes(snapshot: FleetSnapshot, day: int) -> Iterable[Upgrade]:
-    """The oldest fix of each closable exposure, heaviest exposure first."""
+def _ranked_exposures(snapshot: FleetSnapshot, day: int) -> list[tuple[Deployment, Advisory]]:
     ranked = []
     for deployment in snapshot.deployments.values():
         if not deployment.can_upgrade_on(day):
             continue
         for exposure in deployment.exposures.values():
             advisory = snapshot.advisories[exposure.advisory_id]
-            fix = _oldest_fix(snapshot, advisory, deployment.packages[advisory.package])
-            if fix is not None:
-                weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
-                rank = (-weight, deployment.deployment_id, advisory.advisory_id)
-                ranked.append((rank, Upgrade(deployment.deployment_id, advisory.package, fix)))
+            weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
+            rank = (-weight, deployment.deployment_id, advisory.advisory_id)
+            ranked.append((rank, (deployment, advisory)))
     ranked.sort(key=lambda entry: entry[0])
-    return (upgrade for _, upgrade in ranked)
+    return [exposed for _, exposed in ranked]
 
 
-def _oldest_fix(snapshot: FleetSnapshot, advisory: Advisory, running: Version) -> Version | None:
-    versions = snapshot.installable[advisory.package]
-    return next((v for v in versions if v > running and not advisory.affects(v)), None)
+def _fixes(snapshot: FleetSnapshot, deployment: Deployment, advisory: Advisory) -> Iterator[Upgrade]:
+    """Upgrades that close the exposure, oldest version first."""
+    running = deployment.packages[advisory.package]
+    for version in snapshot.installable[advisory.package]:
+        if version > running and not advisory.affects(version):
+            yield Upgrade(deployment.deployment_id, advisory.package, version)
