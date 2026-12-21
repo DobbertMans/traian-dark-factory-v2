@@ -1,6 +1,6 @@
 """Play whole quarters against the real service over HTTP with the harness's simulator and audit.
 
-    python stage-1/bench/http_check.py 5000:default 5000:largest
+    python stage-2/bench/http_check.py 5000:default 5000:largest
 
 Starts one service process per quarter on a free port, with an empty data directory.
 """
@@ -19,7 +19,7 @@ import httpx
 
 import sim
 from families import FAMILIES
-import world_1
+import world_2
 
 STAGE = pathlib.Path(__file__).resolve().parents[1]
 
@@ -44,7 +44,7 @@ def check(seed: int, profile: str) -> dict:
                         break
                 except httpx.TransportError:
                     time.sleep(0.1)
-            service = world_1.Http(base)
+            service = world_2.Http(base)
             plan_seconds: list[float] = []
             post = service.post
 
@@ -56,13 +56,13 @@ def check(seed: int, profile: str) -> dict:
                 return answer
 
             service.post = timed
-            sizes = world_1.largest() if profile == "largest" else {}
-            world = world_1.World(world_1.make_quarter(seed, **sizes), service)
+            sizes = world_2.largest() if profile == "largest" else {}
+            world = world_2.World(world_2.make_quarter(seed, **sizes), service)
             broke = None
             try:
                 world.play()
-                world_1.audit(world)
-            except world_1.WorldError as error:
+                world_2.audit(world)
+            except world_2.WorldError as error:
                 broke = str(error)[:300]
             service.close()
         finally:
