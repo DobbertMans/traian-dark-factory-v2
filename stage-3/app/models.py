@@ -7,11 +7,12 @@ from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.domain import PackageId, Range
+from app.domain import PackageId, Range, Requirement
 from app.errors import validation_failed
 from app.versions import DEFAULT_ECOSYSTEM, Version, parse_version
 
 ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
+MAX_REQUIREMENTS = 10
 PACKAGE_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 
 
@@ -110,14 +111,6 @@ class PackageVersion(PackageFields):
         return self
 
 
-class ReleaseBody(DatedBody, PackageVersion):
-    pass
-
-
-class YankBody(DatedBody, PackageVersion):
-    pass
-
-
 class RangeBody(Body):
     introduced: str | None
     fixed: str | None
@@ -131,6 +124,32 @@ class RangeBody(Body):
         if introduced is not None and fixed is not None and introduced >= fixed:
             raise ValueError("introduced must be older than fixed")
         return Range(introduced, fixed)
+
+
+class RequirementBody(Body):
+    package: PackageName
+    range: RangeBody
+
+
+class ReleaseBody(DatedBody, PackageVersion):
+    requires: Annotated[list[RequirementBody], Field(max_length=MAX_REQUIREMENTS)] = []
+
+    @property
+    def parsed_requires(self) -> tuple[Requirement, ...]:
+        return tuple(
+            Requirement(PackageId(self.ecosystem, r.package), r.range.to_domain(self.ecosystem))
+            for r in self.requires
+        )
+
+    @model_validator(mode="after")
+    def _requirements_of_ecosystem(self) -> ReleaseBody:
+        _require_distinct([self.package, *(r.package for r in self.requires)], "required packages")
+        _ = self.parsed_requires
+        return self
+
+
+class YankBody(DatedBody, PackageVersion):
+    pass
 
 
 class AdvisoryBody(DatedBody, PackageFields):

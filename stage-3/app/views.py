@@ -3,8 +3,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.domain import Advisory, Deployment, Exposure, Freeze, PackageId, Upgrade
-from app.state import State
+from app.domain import (
+    Advisory,
+    Deployment,
+    Exposure,
+    Freeze,
+    PackageId,
+    Range,
+    Release,
+    Scan,
+    Settings,
+    Upgrade,
+)
+from app.reachability import Via
 from app.versions import Version
 
 
@@ -20,14 +31,26 @@ def _bound_view(version: Version | None) -> str | None:
     return None if version is None else version.text
 
 
+def _range_view(versions: Range) -> dict[str, str | None]:
+    return {"introduced": _bound_view(versions.introduced), "fixed": _bound_view(versions.fixed)}
+
+
+def release_view(release: Release) -> dict[str, Any]:
+    return {
+        **package_version_view(release.package, release.version),
+        "day": release.day,
+        "requires": [
+            {"package": requirement.package.name, "range": _range_view(requirement.range)}
+            for requirement in release.requires
+        ],
+    }
+
+
 def advisory_view(advisory: Advisory) -> dict[str, Any]:
     return {
         "advisory_id": advisory.advisory_id,
         **package_view(advisory.package),
-        "ranges": [
-            {"introduced": _bound_view(r.introduced), "fixed": _bound_view(r.fixed)}
-            for r in advisory.ranges
-        ],
+        "ranges": [_range_view(versions) for versions in advisory.ranges],
         "severity": advisory.severity,
         "likelihood": advisory.likelihood,
         "published_day": advisory.published_day,
@@ -35,31 +58,36 @@ def advisory_view(advisory: Advisory) -> dict[str, Any]:
     }
 
 
-def deployment_view(deployment: Deployment) -> dict[str, Any]:
+def deployment_view(
+    deployment: Deployment, settings: Settings, scan: Scan | None
+) -> dict[str, Any]:
+    """The deployment with these settings, after this scan if there was one."""
     return {
         "deployment_id": deployment.deployment_id,
         "team_id": deployment.team_id,
-        "criticality": deployment.criticality,
-        "windows": list(deployment.windows),
+        "criticality": settings.criticality,
+        "windows": list(settings.windows),
         "packages": [
             package_version_view(package, version)
-            for package, version in sorted(deployment.packages.items())
+            for package, version in (sorted(scan.packages.items()) if scan else ())
         ],
-        "last_scan_day": deployment.last_scan_day,
+        "last_scan_day": scan.day if scan else None,
     }
 
 
-def exposure_view(state: State, exposure: Exposure) -> dict[str, Any]:
-    advisory = state.advisories[exposure.advisory_id]
-    deployment = state.deployments[exposure.deployment_id]
+def exposure_view(
+    exposure: Exposure, advisory: Advisory, scan: Scan, via: Via, day: int
+) -> dict[str, Any]:
+    """The exposure at the end of ``day``, when ``scan`` was the deployment's latest."""
     return {
         "deployment_id": exposure.deployment_id,
         "advisory_id": exposure.advisory_id,
-        **package_version_view(advisory.package, deployment.packages[advisory.package]),
+        **package_version_view(advisory.package, scan.packages[advisory.package]),
+        "via": via[advisory.package],
         "opened_day": exposure.opened_day,
         "fix_by": exposure.fix_by,
-        "exploited": advisory.exploited_day is not None,
-        "overdue": state.is_overdue(exposure),
+        "exploited": advisory.is_exploited_on(day),
+        "overdue": exposure.is_overdue_on(day),
     }
 
 

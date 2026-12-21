@@ -14,6 +14,8 @@ from client import (
     get_restart_cmd,
     get_stage1_export_file,
     get_stage1_url,
+    get_stage2_export_file,
+    get_stage2_url,
     new_key,
     standard_reset_payload,
 )
@@ -237,6 +239,23 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "/releases",
                 token="tok-feed",
                 idempotency_key=new_key(),
+                json_body={
+                    "package": "app",
+                    "version": "1.0.0",
+                    "day": 1,
+                    "requires": [
+                        {"package": "libz", "range": {"introduced": "1.0.0", "fixed": "1.2.0"}}
+                    ],
+                },
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=new_key(),
                 json_body={"package": "libz", "version": "1.2.0", "day": 1},
             ).status,
             201,
@@ -264,7 +283,13 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "/deployments/d1/scans",
                 token="tok-scanner",
                 idempotency_key=new_key(),
-                json_body={"day": 3, "packages": [{"package": "libz", "version": "1.0.0"}]},
+                json_body={
+                    "day": 3,
+                    "packages": [
+                        {"package": "app", "version": "1.0.0"},
+                        {"package": "libz", "version": "1.0.0"},
+                    ],
+                },
             ).status,
             200,
         )
@@ -361,6 +386,9 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
 
         before_summary = self.client.request("GET", "/summary", token="tok-ops").json()
         before_exps = self.client.request("GET", "/exposures", token="tok-ops").json()
+        before_sum_3 = self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 3}).json()
+        before_exps_3 = self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 3}).json()
+        before_dep_3 = self.client.request("GET", "/deployments/d1", token="tok-ops", query={"as_of": 3}).json()
         exported = self.client.export_state()
         self.assertEqual(exported.status, 200, exported.text)
         export_doc = exported.json()
@@ -389,9 +417,22 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         imp = self.client.import_state(export_doc)
         self.assertEqual(imp.status, 204, imp.text)
 
-        # Verify full behavioral equivalence after import
+        # Verify full behavioral equivalence (including via and as_of history) after import
         self.assertEqual(self.client.request("GET", "/summary", token="tok-ops").json(), before_summary)
         self.assertEqual(self.client.request("GET", "/exposures", token="tok-ops").json(), before_exps)
+        self.assertEqual(
+            self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 3}).json(),
+            before_sum_3,
+        )
+        self.assertEqual(
+            self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 3}).json(),
+            before_exps_3,
+        )
+        self.assertEqual(
+            self.client.request("GET", "/deployments/d1", token="tok-ops", query={"as_of": 3}).json(),
+            before_dep_3,
+        )
+        self.assertEqual(before_exps["exposures"][0]["via"], ["app"])
         assert_error(self, self.client.request("GET", "/deployments/d1", token="tok-t1"), 401, "unauthenticated")
         self.assertEqual(self.client.request("GET", "/deployments/d1", token="tok-t1-rot").status, 200)
         assert_error(
@@ -476,7 +517,182 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         self.assertEqual(plan_d8.status, 201)
         self.assertEqual(plan_d8.json()["plan"]["upgrades"], [])
 
-        # Optional live Stage-1 -> Stage-2 transfer check when --stage1-url or --stage1-export-file is provided
+        # Optional live Stage-2 -> Stage-3 transfer check when --stage2-url or --stage2-export-file is provided
+        s2_url = get_stage2_url()
+        s2_file = get_stage2_export_file()
+        if s2_url:
+            s2 = ExposureClient(s2_url, timeout=15.0)
+            self.assertEqual(s2.reset(standard_reset_payload()).status, 204)
+            s2_k_rel = new_key("s2-rel")
+            s2_rel_body = {"ecosystem": "wren", "package": "s2wren", "version": "1.0.0", "day": 1}
+            r_s2_rel = s2.request("POST", "/releases", token="tok-feed", idempotency_key=s2_k_rel, json_body=s2_rel_body)
+            self.assertEqual(r_s2_rel.status, 201, r_s2_rel.text)
+            for eco, pkg, ver in (
+                ("wren", "s2wren", "2.0.0"),
+                ("heron", "s2heron", "1.0"),
+                ("heron", "s2heron", "2.0"),
+                ("crane", "s2crane", "1.0-1"),
+            ):
+                self.assertEqual(
+                    s2.request(
+                        "POST",
+                        "/releases",
+                        token="tok-feed",
+                        idempotency_key=new_key(),
+                        json_body={"ecosystem": eco, "package": pkg, "version": ver, "day": 1},
+                    ).status,
+                    201,
+                )
+            self.assertEqual(
+                s2.request(
+                    "POST",
+                    "/yanks",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={"ecosystem": "heron", "package": "s2heron", "version": "2.0", "day": 2},
+                ).status,
+                200,
+            )
+            self.assertEqual(
+                s2.request(
+                    "POST",
+                    "/advisories",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={
+                        "advisory_id": "S2-ADV",
+                        "ecosystem": "wren",
+                        "package": "s2wren",
+                        "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                        "severity": 90,
+                        "likelihood": 100,
+                        "day": 3,
+                    },
+                ).status,
+                201,
+            )
+            self.assertEqual(
+                s2.request(
+                    "POST",
+                    "/deployments/d1/scans",
+                    token="tok-scanner",
+                    idempotency_key=new_key(),
+                    json_body={
+                        "day": 4,
+                        "packages": [
+                            {"ecosystem": "wren", "package": "s2wren", "version": "1.0.0"},
+                            {"ecosystem": "heron", "package": "s2heron", "version": "1.0"},
+                        ],
+                    },
+                ).status,
+                200,
+            )
+            self.assertEqual(
+                s2.request(
+                    "POST",
+                    "/freezes",
+                    token="tok-t1",
+                    idempotency_key=new_key(),
+                    json_body={"deployment_id": "d2", "from": 6, "until": 8, "day": 5},
+                ).status,
+                201,
+            )
+            self.assertEqual(
+                s2.request(
+                    "POST",
+                    "/plans",
+                    token="tok-ops",
+                    idempotency_key=new_key(),
+                    json_body={"day": 6, "slots": 1},
+                ).status,
+                201,
+            )
+            s2_exp_doc = s2.export_state()
+            self.assertEqual(s2_exp_doc.status, 200)
+            s3_imp = self.client.import_state(s2_exp_doc.json())
+            self.assertEqual(s3_imp.status, 204, s3_imp.text)
+
+            # Highest day recorded in Stage 2 export is 6 -> as_of < 6 MUST fail with 422; as_of == 6 MUST succeed
+            for earlier_day in (0, 5):
+                assert_error(
+                    self,
+                    self.client.request("GET", "/summary", token="tok-ops", query={"as_of": earlier_day}),
+                    422,
+                    "validation_failed",
+                )
+                assert_error(
+                    self,
+                    self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": earlier_day}),
+                    422,
+                    "validation_failed",
+                )
+                assert_error(
+                    self,
+                    self.client.request("GET", "/deployments/d1", token="tok-ops", query={"as_of": earlier_day}),
+                    422,
+                    "validation_failed",
+                )
+
+            self.assertEqual(self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6}).json()["day"], 6)
+            exps_s3 = self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 6}).json()["exposures"]
+            self.assertEqual(len(exps_s3), 1)
+            self.assertEqual(exps_s3[0]["ecosystem"], "wren")
+            self.assertEqual(exps_s3[0]["via"], ["s2wren"])
+            self.assertEqual(exps_s3[0]["opened_day"], 4)
+            self.assertEqual(exps_s3[0]["fix_by"], 11)
+            self.assertEqual(
+                self.client.request("GET", "/deployments/d1", token="tok-ops", query={"as_of": 6}).json()["deployment"]["last_scan_day"],
+                4,
+            )
+
+            # Exact replay of Stage-2 pre-export completed response (no "requires" added!)
+            replay_s2 = self.client.request(
+                "POST", "/releases", token="tok-feed", idempotency_key=s2_k_rel, json_body=s2_rel_body
+            )
+            self.assertEqual(replay_s2.status, r_s2_rel.status)
+            self.assertEqual(replay_s2.json(), r_s2_rel.json())
+
+            # Yanks, freezes, and quarter continuation work seamlessly; as_of floor stays at 6
+            assert_error(
+                self,
+                self.client.request(
+                    "POST",
+                    "/yanks",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={"ecosystem": "heron", "package": "s2heron", "version": "2.0", "day": 7},
+                ),
+                409,
+                "already_yanked",
+            )
+            self.assertEqual(
+                self.client.request(
+                    "POST",
+                    "/releases",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={
+                        "ecosystem": "wren",
+                        "package": "s3app",
+                        "version": "1.0.0",
+                        "day": 7,
+                        "requires": [{"package": "s2wren", "range": {"introduced": "1.0.0", "fixed": None}}],
+                    },
+                ).status,
+                201,
+            )
+            self.assertEqual(self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 7}).json()["day"], 7)
+            assert_error(
+                self,
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 5}),
+                422,
+                "validation_failed",
+            )
+        elif s2_file:
+            doc2 = json.loads(pathlib.Path(s2_file).read_text(encoding="utf-8"))
+            self.assertEqual(self.client.import_state(doc2).status, 204)
+
+        # Optional live Stage-1 -> Stage-3 transfer check when --stage1-url or --stage1-export-file is provided
         s1_url = get_stage1_url()
         s1_file = get_stage1_export_file()
         if s1_url:
@@ -534,6 +750,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             exps_s2 = self.client.request("GET", "/exposures", token="tok-ops").json()["exposures"]
             self.assertEqual(len(exps_s2), 1)
             self.assertEqual(exps_s2[0]["ecosystem"], "plain")
+            self.assertEqual(exps_s2[0]["via"], ["s1pkg"])
             self.assertEqual(exps_s2[0]["opened_day"], 3)
             self.assertEqual(exps_s2[0]["fix_by"], 10)
             # Exact replay of Stage-1 pre-export completed response (no "ecosystem" added!)
@@ -577,11 +794,17 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             "--extra-url",
             f"{base_url}/exposures?ecosystem=crane",
             "--extra-url",
+            f"{base_url}/exposures?as_of=5",
+            "--extra-url",
+            f"{base_url}/summary?as_of=5",
+            "--extra-url",
+            f"{base_url}/deployments/d-000?as_of=5",
+            "--extra-url",
             f"{base_url}/deployments/d-000",
             "--header",
             "Authorization: Bearer tok-ops",
             "--requests",
-            "100",
+            "200",
             "--concurrency",
             "50",
             "--timeout",
@@ -613,7 +836,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             results = list(pool.map(post_same, range(20)))
         for r in results:
             self.assertEqual(r.status, 201, r.text)
-            self.assertEqual(r.json(), {"release": {"ecosystem": "plain", **body_same}})
+            self.assertEqual(r.json(), {"release": {"ecosystem": "plain", **body_same, "requires": []}})
 
     def test_restart_persistence_probe(self) -> None:
         restart_cmd = get_restart_cmd()
@@ -692,3 +915,19 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         )
         self.assertEqual(r_plan_19.status, 201, r_plan_19.text)
         self.assertNotIn("d-000", {u["deployment_id"] for u in r_plan_19.json()["plan"]["upgrades"]})
+
+        # Verify Stage 3 via & as_of historical state survived abrupt SIGKILL restart
+        sum_as_of_5 = self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 5})
+        sum_as_of_6 = self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6})
+        self.assertEqual(sum_as_of_5.status, 200)
+        self.assertEqual(sum_as_of_6.status, 200)
+        self.assertEqual(sum_as_of_5.json()["day"], 5)
+        self.assertEqual(sum_as_of_6.json()["day"], 6)
+        self.assertGreater(sum_as_of_6.json()["risk"], sum_as_of_5.json()["risk"])
+        dep0_as_of_3 = self.client.request("GET", "/deployments/d-000", token="tok-ops", query={"as_of": 3})
+        self.assertEqual(dep0_as_of_3.status, 200)
+        self.assertEqual(dep0_as_of_3.json()["deployment"]["last_scan_day"], 3)
+        self.assertEqual(dep0_as_of_3.json()["deployment"]["criticality"], 1)
+        exps_as_of_3 = self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 3}).json()["exposures"]
+        self.assertTrue(exps_as_of_3)
+        self.assertTrue(any(e["via"] for e in exps_as_of_3))
