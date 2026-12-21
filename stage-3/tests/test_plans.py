@@ -71,3 +71,29 @@ def test_plan_skips_frozen_deployments(fleet):
         assert fleet.post("t1", "/freezes", body).status_code == 201
     planned = {day: len(fleet.plan(day, 5)) for day in (0, 3, 7, 10, 14, 17, 21, 24)}
     assert planned == {0: 1, 3: 1, 7: 0, 10: 0, 14: 1, 17: 0, 21: 0, 24: 1}
+
+
+def clients_of_libz(api):
+    """The example of stage 3: both clients must move together with the library they share."""
+    for name in ("api", "worker"):
+        api.release(name, "1.0.0", requires={"libz": (None, "1.1.0")})
+    api.release("api", "2.0.0", requires={"libz": ("1.1.0", None)})
+    api.release("worker", "2.0.0", requires={"libz": ("1.1.0", "2.0.0")})
+    for version in ("1.0.0", "1.1.0", "2.0.0"):
+        api.release("libz", version)
+    api.advisory("A1", fixed="1.1.0")
+    api.scan("d1", api="1.0.0", worker="1.0.0", libz="1.0.0")
+
+
+def test_upgrades_that_need_each_other_are_planned_together(api):
+    clients_of_libz(api)
+    assert api.plan(0, 1) == []
+    assert api.plan(3, 2) == []
+    planned = {(u["package"], u["version"]) for u in api.plan(7, 3)}
+    assert planned == {("libz", "1.1.0"), ("api", "2.0.0"), ("worker", "2.0.0")}
+
+
+def test_a_client_that_cannot_move_holds_its_library_back(api):
+    clients_of_libz(api)
+    api.post("feed", "/yanks", {"package": "worker", "version": "2.0.0", "day": 0})
+    assert api.plan(0, 9) == []

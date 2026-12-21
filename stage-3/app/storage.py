@@ -12,9 +12,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
-# Kinds in the order they must be loaded: freezes and exposures refer to deployments.
+# Kinds in the order they must be loaded: records only refer to records of earlier kinds.
 KINDS = (
-    "clock", "team", "token", "deployment", "freeze", "release", "advisory", "exposure", "plan", "response",
+    "clock", "team", "token", "deployment", "change", "freeze", "release", "advisory", "scan", "exposure",
+    "plan", "response",
 )
 
 
