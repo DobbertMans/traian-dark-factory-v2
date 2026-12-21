@@ -28,25 +28,25 @@
 
   <div class="wrap">
     <form class="card connect" id="connect-form" novalidate autocomplete="off">
-      <div class="field">
-        <label for="role">Sign in as</label>
-        <select id="role">
-          <option value="ops">Operations</option>
-          <option value="team">Team</option>
-          <option value="feed">Feed</option>
-        </select>
-      </div>
       <div class="field grow">
-        <label for="token">Bearer token</label>
-        <input id="token" type="password" spellcheck="false" autocapitalize="off" autocomplete="off">
+        <label for="token">Operations token</label>
+        <input id="token" data-testid="dashboard-token" type="text" spellcheck="false" autocapitalize="off" autocomplete="off">
       </div>
-      <button type="submit" class="btn btn-primary" id="connect-button">Connect</button>
+      <button type="submit" class="btn btn-primary" id="open-button" data-testid="dashboard-open">Open dashboard</button>
+      <button type="button" class="btn" id="refresh-button" data-testid="dashboard-refresh" disabled>Refresh</button>
       <button type="button" class="btn" id="disconnect-button" disabled>Disconnect</button>
-      <p class="connect-status" id="connect-status" role="status">Not connected. Enter a token to load live data.</p>
+      <div class="row full other-roles">
+        <span class="small muted">Not operations? Enter your token above, then</span>
+        <button type="button" class="btn" data-role="team">Use as team token</button>
+        <button type="button" class="btn" data-role="feed">Use as feed token</button>
+      </div>
+      <p class="connect-status full" id="connect-status" role="status">Enter the operations token and open the dashboard.</p>
+      <p class="notice error full" id="dashboard-error" data-testid="dashboard-error" role="alert" hidden></p>
     </form>
 
     <nav class="tabs" aria-label="Views">
-      <a href="#overview" data-view="overview">Overview</a>
+      <a href="#dashboard" data-view="dashboard">Dashboard</a>
+      <a href="#insights" data-view="insights">Insights</a>
       <a href="#exposures" data-view="exposures">Exposures</a>
       <a href="#deployments" data-view="deployments">Deployments</a>
       <a href="#advisories" data-view="advisories">Advisories</a>
@@ -55,8 +55,40 @@
     </nav>
 
     <main id="main" tabindex="-1">
-      <section id="view-overview" aria-labelledby="h-overview"><h2 id="h-overview">Overview</h2><div data-root></div></section>
-      <section id="view-exposures" aria-labelledby="h-exposures" hidden><h2 id="h-exposures">Open exposures</h2><div data-root></div></section>
+      <section id="view-dashboard" aria-labelledby="h-dashboard">
+        <h2 id="h-dashboard">Fleet dashboard</h2>
+        <div class="stack" data-root>
+          <div id="summary" class="summary-area" aria-live="polite"></div>
+          <div class="card stack-s">
+            <div class="row">
+              <div class="field">
+                <label for="ecosystem">Ecosystem</label>
+                <select id="ecosystem" data-testid="exposures-ecosystem">
+                  <option value="">Every ecosystem</option>
+                  <option value="plain">plain</option>
+                  <option value="wren">wren</option>
+                  <option value="heron">heron</option>
+                  <option value="crane">crane</option>
+                </select>
+              </div>
+            </div>
+            <p class="small muted" id="exposure-note" role="status">The first 50 open exposures appear here once the dashboard is open.</p>
+            <div role="table" aria-label="Open exposures" class="exposure-table">
+              <div role="row" class="exposure-row head">
+                <span role="columnheader">Deployment</span>
+                <span role="columnheader">Advisory</span>
+                <span role="columnheader">Package</span>
+                <span role="columnheader">Version</span>
+                <span role="columnheader" class="num">Fix by (day)</span>
+                <span role="columnheader">State</span>
+              </div>
+              <div role="rowgroup" class="exposure-list" data-testid="exposures"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="view-insights" aria-labelledby="h-insights" hidden><h2 id="h-insights">Insights</h2><div data-root></div></section>
+      <section id="view-exposures" aria-labelledby="h-exposures" hidden><h2 id="h-exposures">Exposure browser</h2><div data-root></div></section>
       <section id="view-deployments" aria-labelledby="h-deployments" hidden><h2 id="h-deployments">Deployment detail</h2><div data-root></div></section>
       <section id="view-advisories" aria-labelledby="h-advisories" hidden><h2 id="h-advisories">Advisory detail</h2><div data-root></div></section>
       <section id="view-plans" aria-labelledby="h-plans" hidden><h2 id="h-plans">Patch plans</h2><div data-root></div></section>

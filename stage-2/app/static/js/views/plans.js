@@ -102,7 +102,7 @@ export function createPlansView(root, ctx) {
     dayInput.removeAttribute("aria-invalid");
     slotsInput.removeAttribute("aria-invalid");
     replace(result, notice(!ctx.session()
-      ? "Connect with an operations token to ask for a day's patch plan."
+      ? "Open the dashboard with the operations token to ask for a day's patch plan."
       : permitted() ? "Choose a day and a number of slots, then create the plan." : "Plans can be created with operations tokens only."));
     renderHistory();
   }

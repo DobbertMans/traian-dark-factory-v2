@@ -1,19 +1,15 @@
 // Wiring: session, navigation and view lifecycle.
-import { createApi, describeError } from "./api.js";
-import { whileBusy } from "./dom.js";
+import { createApi } from "./api.js";
+import { createConnectBar } from "./connect.js";
 import { initTheme } from "./theme.js";
 import { createAdvisoriesView } from "./views/advisories.js";
+import { createDashboardView } from "./views/dashboard.js";
 import { createDeploymentsView } from "./views/deployments.js";
 import { createExposuresView } from "./views/exposures.js";
-import { createOverviewView } from "./views/overview.js";
+import { createInsightsView } from "./views/insights.js";
 import { createPlansView } from "./views/plans.js";
 import { createReleasesView } from "./views/releases.js";
 
-const CONNECTED = {
-  ops: "Connected as operations.",
-  team: "Connected as a team: you see your own deployments.",
-  feed: "Feed token entered. It is checked when you yank a release.",
-};
 const byId = (id) => document.getElementById(id);
 const app = { session: null, today: null };
 
@@ -23,10 +19,11 @@ const ctx = {
   setToday: (value) => { app.today = value; },
   openDeployment: (id) => { navigate("deployments"); views.deployments.open(id); },
   openAdvisory: (id) => { navigate("advisories"); views.advisories.open(id); },
+  tokenRefused: (error) => connectBar.refuse(error),
 };
 
 const factories = {
-  overview: createOverviewView,
+  insights: createInsightsView,
   exposures: createExposuresView,
   deployments: createDeploymentsView,
   advisories: createAdvisoriesView,
@@ -35,10 +32,11 @@ const factories = {
 };
 const views = Object.fromEntries(Object.entries(factories).map(([name, create]) =>
   [name, create(byId(`view-${name}`).querySelector("[data-root]"), ctx)]));
+views.dashboard = createDashboardView(byId("view-dashboard"), ctx);
 
 function currentView() {
   const name = window.location.hash.slice(1);
-  return Object.hasOwn(views, name) ? name : "overview";
+  return Object.hasOwn(views, name) ? name : "dashboard";
 }
 
 function showView(name) {
@@ -64,54 +62,10 @@ function navigate(name) {
   byId("main").focus({ preventScroll: true });
 }
 
-function setStatus(text, state = "") {
-  const status = byId("connect-status");
-  status.textContent = text;
-  status.dataset.state = state;
-}
-
 function setSession(session) {
   app.session = session;
   app.today = null;
-  byId("disconnect-button").disabled = !session;
   for (const view of Object.values(views)) view.reset();
-}
-
-async function connect(event) {
-  event.preventDefault();
-  const tokenInput = byId("token");
-  const token = tokenInput.value.trim();
-  const role = byId("role").value;
-  if (!token) {
-    tokenInput.setAttribute("aria-invalid", "true");
-    setStatus("Enter a token to connect.", "error");
-    return;
-  }
-  // Header values must be printable ASCII; anything else cannot be a token we can send.
-  if (!/^[\x21-\x7e]+$/.test(token)) {
-    tokenInput.setAttribute("aria-invalid", "true");
-    setStatus("The token contains spaces or characters that cannot be sent.", "error");
-    return;
-  }
-  tokenInput.removeAttribute("aria-invalid");
-  await whileBusy(byId("connect-button"), async () => {
-    setStatus("Connecting…");
-    const api = createApi(token);
-    try {
-      // The cheapest call each role is allowed to make, to verify the token.
-      // The feed can read nothing, so its token is checked when it is first used.
-      if (role === "ops") await api.summary();
-      else if (role === "team") await api.exposures({ limit: 1 });
-    } catch (error) {
-      setSession(null);
-      setStatus(describeError(error), "error");
-      return;
-    }
-    setSession({ api, role });
-    setStatus(CONNECTED[role]);
-    if (role !== "ops" && currentView() === "overview") navigate(role === "team" ? "exposures" : "releases");
-    else views[currentView()].show();
-  });
 }
 
 async function checkHealth() {
@@ -125,11 +79,13 @@ async function checkHealth() {
 }
 
 initTheme(byId("theme-toggle"));
-byId("connect-form").addEventListener("submit", connect);
-byId("disconnect-button").addEventListener("click", () => {
-  byId("token").value = "";
-  setSession(null);
-  setStatus("Disconnected. Enter a token to load live data.");
+const connectBar = createConnectBar({
+  dashboard: views.dashboard,
+  session: ctx.session,
+  setSession,
+  currentView,
+  navigate,
+  show: () => views[currentView()].show(),
 });
 window.addEventListener("hashchange", route);
 window.addEventListener("popstate", route);

@@ -59,7 +59,7 @@ export function createExposuresView(root, ctx) {
     pageLabel.textContent = "";
     replace(result, notice(canRead()
       ? "Press Load exposures to list what is open."
-      : "Connect with an operations or team token to list open exposures."));
+      : "Open the dashboard, or enter a team token above, to list open exposures."));
   }
 
   function weightCell(exposure) {

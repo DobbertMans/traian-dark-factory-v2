@@ -15,7 +15,7 @@ export function createLookup(root, ctx, { inputId, label, button, noun, idle, al
   function reset() {
     submit.disabled = !permitted();
     input.removeAttribute("aria-invalid");
-    replace(result, notice(!ctx.session() ? `Connect with a token, then enter ${noun} id.` : permitted() ? idle : denied));
+    replace(result, notice(!ctx.session() ? `Sign in above, then enter ${noun} id.` : permitted() ? idle : denied));
   }
 
   async function open(id) {

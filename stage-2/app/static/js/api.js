@@ -9,7 +9,7 @@ export class ApiError extends Error {
 
 const ADVICE = {
   unauthenticated: "The token was not accepted. Check it and connect again.",
-  forbidden: "This token is not allowed to make that call. Connect with an operations or team token.",
+  forbidden: "This token is not allowed to make that call.",
   not_found: "Nothing was found with that id. Check the spelling; a team only sees its own deployments.",
   stale_time: "The day is earlier than the latest day the service has accepted. Use the current day or later.",
   already_planned: "That day already has a plan. Choose another day.",
@@ -56,6 +56,8 @@ export async function allExposures(api, filter) {
   const complete = await eachExposurePage(api, filter, (rows) => { all.push(...rows); });
   return { all, complete };
 }
+
+export const isAuthError = (error) => error instanceof ApiError && (error.status === 401 || error.status === 403);
 
 export function createApi(token) {
   async function request(path, { method = "GET", body, headers = {} } = {}) {

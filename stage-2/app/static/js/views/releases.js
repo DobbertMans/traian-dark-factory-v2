@@ -9,7 +9,7 @@ export function createReleasesView(root, ctx) {
   function reset() {
     const session = ctx.session();
     if (!session || session.role !== "feed") {
-      replace(root, notice("Sign in as Feed with the feed token to yank a release that should no longer be installed."));
+      replace(root, notice("To yank a release that should no longer be installed, enter the feed token above and choose Use as feed token."));
       return;
     }
     const ecosystem = el("select", {}, ECOSYSTEMS.map((name) => el("option", { value: name }, name)));
