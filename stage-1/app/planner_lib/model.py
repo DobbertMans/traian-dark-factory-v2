@@ -87,28 +87,28 @@ def packages_of(state: dict) -> dict[str, Package]:
     return packages
 
 
-def residuals(package: Package, weights: dict[str, float]) -> list[float]:
+def residuals(package: Package, weights: dict[str, int]) -> list[int]:
     """For each release, the total weight of the advisories that cover it."""
-    diff = [0.0] * (len(package.versions) + 1)
+    diff = [0] * (len(package.versions) + 1)
     for advisory_id, _, spans in package.advisories:
         w = weights[advisory_id]
         for lo, hi in spans:
             diff[lo] += w
             diff[hi] -= w
-    total, out = 0.0, []
+    total, out = 0, []
     for i in range(len(package.versions)):
         total += diff[i]
         out.append(total)
     return out
 
 
-def suffix_best(residual: list[float]) -> list[int]:
+def suffix_best(residual: list[int]) -> list[int]:
     """best[i]: the release of index >= i with the least residual, the newest among ties."""
     n = len(residual)
     best = [0] * n
-    at, low = n - 1, float("inf")
+    at, low = n - 1, None
     for i in range(n - 1, -1, -1):
-        if residual[i] < low - 1e-9:
+        if low is None or residual[i] < low:
             low, at = residual[i], i
         best[i] = at
     return best

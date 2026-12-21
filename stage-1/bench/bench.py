@@ -1,6 +1,6 @@
 """Parallel planner benchmark.
 
-    python stage-1/bench/bench.py screen              # quick subset, all candidates
+    python stage-1/bench/bench.py screen              # quick subset, all families
     python stage-1/bench/bench.py held NAME [NAME...] # held-out seeds, both profiles
 
 Score is the harness's: 100 * (start_loss - loss) / start_loss against the starting policy.
@@ -14,33 +14,24 @@ import statistics
 import time
 
 import sim
-from app.planner_lib.policy import Params, plan
-from app.planner_lib.starting import starting_plan
+from app.planner_lib.policy import Params
+from families import FAMILIES, family
 
 TUNING = list(range(100, 110))
 HELD = list(range(5000, 5020))
 
-CANDIDATES: dict[str, Params | None] = {
-    "start": None,           # spec §14, the scoring baseline
-    "myopic": Params(horizon=1, alpha=0.0, exploit=0.0),
-    "index": Params(),
-    "index_prevent": Params(prevent=10.0),
-    "rolling": Params(selector="rolling"),
-    "rolling_prevent": Params(selector="rolling", prevent=10.0),
-}
 
 
-def planner_of(name_or_params):
-    params = (CANDIDATES[name_or_params] if isinstance(name_or_params, str)
-              else name_or_params)
-    if params is None:
-        return starting_plan
-    return lambda state, day, slots: plan(state, day, slots, params)
+def planner_of(spec):
+    """A family name, or a dict of `Params` fields to try."""
+    if isinstance(spec, str):
+        return FAMILIES[spec]()
+    return family(Params(**spec))
 
 
 def _one(job):
-    name, params, seed, profile = job
-    return name, sim.play(seed, profile, planner_of(params))
+    name, spec, seed, profile = job
+    return name, sim.play(seed, profile, planner_of(spec))
 
 
 def quantile(values, q):
@@ -49,7 +40,7 @@ def quantile(values, q):
 
 
 def run(candidates: dict, seeds: list, profiles: list, reference: str) -> dict:
-    jobs = [(name, params, seed, profile) for name, params in candidates.items()
+    jobs = [(name, spec, seed, profile) for name, spec in candidates.items()
             for seed in seeds for profile in profiles]
     with multiprocessing.Pool() as pool:
         rows = pool.map(_one, jobs, chunksize=1)
@@ -81,14 +72,14 @@ def main():
     parser.add_argument("--reference", default="start")
     parser.add_argument("--out")
     args = parser.parse_args()
-    names = args.names or list(CANDIDATES)
+    names = args.names or list(FAMILIES)
     if args.reference not in names:
         names = [args.reference, *names]
     held = args.mode == "held"
     seeds = (HELD if held else TUNING[:5])[: args.seeds or None]
     profiles = ["default", "largest"] if held else ["default"]
     started = time.time()
-    result = run({n: CANDIDATES[n] for n in names}, seeds, profiles, args.reference)
+    result = run({n: n for n in names}, seeds, profiles, args.reference)
     report = {"mode": args.mode, "seeds": seeds, "profiles": profiles,
               "reference": args.reference, "seconds": round(time.time() - started, 1),
               "results": result}
