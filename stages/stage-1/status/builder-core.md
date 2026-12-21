@@ -1,9 +1,8 @@
 # Stage 1 Status — builder-core
 
-- **State:** runnable skeleton with all Stage 1 API behaviour, handed off for review
-- **Done:** `stage-1/` service (Dockerfile, RUN.md, `app/`, unit tests), §14 starting planner in
-  `stage-1/app/planner.py`; unit tests, clean build, and read, write and SIGKILL-restart probes
-  pass on maximum-volume state (`stage-1/tests/populate.py`)
+- **State:** backend accepted and merged into `main`; one follow-up change to unit tests in review
+- **Done:** `stage-1/` service (Dockerfile, RUN.md, `app/`, unit tests); `planner.py` transferred to
+  optimizer; `stage-1/tests/test_plans.py` now accepts any planner that follows the rules of §1
 - **In progress:** nothing
-- **Next step:** act on review findings; after the bootstrap merge `planner.py` belongs to optimizer
-- **Last code commit:** `75cfbb9e37eb8bac16fbc9b35e734abbfbb17f19`
+- **Next step:** answer contract or bottleneck questions and act on integrated verification
+- **Last code commit:** `a7eaf6278eebf9d25ed46a0526f7155f6a26daaf`
