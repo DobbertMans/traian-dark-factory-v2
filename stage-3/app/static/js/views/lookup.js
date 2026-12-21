@@ -3,11 +3,11 @@ import { describeError } from "../api.js";
 import { ID_PATTERN } from "../domain.js";
 import { el, field, notice, replace, skeleton, whileBusy } from "../dom.js";
 
-export function createLookup(root, ctx, { inputId, label, button, noun, idle, allowed, denied, fetchRecord, render }) {
+export function createLookup(root, ctx, { inputId, label, button, noun, idle, allowed, denied, fetchRecord, render, extra = [] }) {
   const input = el("input", { type: "text", spellcheck: "false", autocapitalize: "off" });
   const submit = el("button", { type: "submit", class: "btn btn-primary" }, button);
   const result = el("div", { class: "stack result", "aria-live": "polite" });
-  const form = el("form", { class: "card row", novalidate: true }, field(inputId, label, input, true), submit);
+  const form = el("form", { class: "card row", novalidate: true }, field(inputId, label, input, true), extra, submit);
   replace(root, el("div", { class: "stack" }, form, result));
 
   const permitted = () => ctx.session() && allowed(ctx.session());

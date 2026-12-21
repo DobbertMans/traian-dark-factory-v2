@@ -38,10 +38,10 @@ export const isUnconfirmed = (error) => error instanceof ApiError && (error.stat
 
 // Follows the `after` cursor (§9) through every page, handing each to `onPage`.
 // The page cap only guards against a cursor that never ends.
-export async function eachExposurePage(api, { deploymentId, ecosystem } = {}, onPage, maxPages = 400) {
+export async function eachExposurePage(api, { deploymentId, ecosystem, asOf } = {}, onPage, maxPages = 400) {
   let after = null;
   for (let page = 0; page < maxPages; page += 1) {
-    const result = await api.exposures({ deploymentId, ecosystem, limit: 500, after });
+    const result = await api.exposures({ deploymentId, ecosystem, asOf, limit: 500, after });
     const last = result.exposures[result.exposures.length - 1];
     const more = result.has_more && Boolean(last);
     if (onPage(result.exposures) === false) return false;
@@ -58,6 +58,10 @@ export async function allExposures(api, filter) {
 }
 
 export const isAuthError = (error) => error instanceof ApiError && (error.status === 401 || error.status === 403);
+
+// `?as_of=` reads the past (stage 3); day 0 is a valid value.
+const isDay = (asOf) => asOf !== undefined && asOf !== null;
+const past = (asOf) => (isDay(asOf) ? `?as_of=${asOf}` : "");
 
 export function createApi(token) {
   async function request(path, { method = "GET", body, headers = {} } = {}) {
@@ -83,17 +87,18 @@ export function createApi(token) {
 
   return {
     health: () => request("/health"),
-    summary: () => request("/summary"),
-    exposures: ({ deploymentId, ecosystem, limit, after } = {}) => {
+    summary: ({ asOf } = {}) => request(`/summary${past(asOf)}`),
+    exposures: ({ deploymentId, ecosystem, asOf, limit, after } = {}) => {
       const query = new URLSearchParams();
       if (deploymentId) query.set("deployment_id", deploymentId);
       if (ecosystem) query.set("ecosystem", ecosystem);
       if (limit) query.set("limit", String(limit));
       if (after) query.set("after", after);
+      if (isDay(asOf)) query.set("as_of", String(asOf));
       const suffix = query.toString();
       return request(`/exposures${suffix ? `?${suffix}` : ""}`);
     },
-    deployment: (id) => request(`/deployments/${encodeURIComponent(id)}`).then((r) => r.deployment),
+    deployment: (id, { asOf } = {}) => request(`/deployments/${encodeURIComponent(id)}${past(asOf)}`).then((r) => r.deployment),
     advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
     freeze: (body, key) =>
       request("/freezes", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.freeze),

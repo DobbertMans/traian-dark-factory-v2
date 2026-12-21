@@ -82,6 +82,7 @@ export function createPlansView(root, ctx) {
       el("h3", {}, `Plan for day ${plan.day}`),
       el("p", { class: "notice success" }, `${num(plan.upgrades.length)} upgrades in ${num(used)} of ${num(plan.slots)} slots.`),
       el("p", { class: "small muted" }, "Upgrades of one wren, heron or crane package to the same version share a slot; each plain upgrade takes its own."),
+      el("p", { class: "small muted" }, "Upgrades listed for the same deployment are carried out together, so that requirements between packages keep holding."),
       unused > 0 ? el("p", { class: "small muted" }, "Slots are left over only when no further allowed upgrade would close an open exposure.") : null,
       plan.upgrades.length
         ? table("Upgrades for teams to carry out on the plan day", [

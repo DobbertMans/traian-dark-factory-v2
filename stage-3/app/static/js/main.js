@@ -6,6 +6,7 @@ import { createAdvisoriesView } from "./views/advisories.js";
 import { createDashboardView } from "./views/dashboard.js";
 import { createDeploymentsView } from "./views/deployments.js";
 import { createExposuresView } from "./views/exposures.js";
+import { createHistoryView } from "./views/history.js";
 import { createInsightsView } from "./views/insights.js";
 import { createPlansView } from "./views/plans.js";
 import { createReleasesView } from "./views/releases.js";
@@ -25,6 +26,7 @@ const ctx = {
 const factories = {
   insights: createInsightsView,
   exposures: createExposuresView,
+  history: createHistoryView,
   deployments: createDeploymentsView,
   advisories: createAdvisoriesView,
   plans: createPlansView,
