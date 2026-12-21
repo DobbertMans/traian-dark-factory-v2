@@ -10,6 +10,7 @@ function render(advisory) {
       ? el("span", { class: "badge ok" }, "Not flagged exploited")
       : el("span", { class: "badge warn" }, `Exploited since day ${advisory.exploited_day}`)),
     facts([
+      ["Ecosystem", advisory.ecosystem],
       ["Package", advisory.package],
       ["Severity (0–100)", num(advisory.severity)],
       ["Likelihood (per mille)", `${num(advisory.likelihood)} ‰`],

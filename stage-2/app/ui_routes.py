@@ -1,4 +1,5 @@
-"""Browser console routes: serves ``/ui`` and ``/ui/static/*`` only.
+"""Browser console routes: ``GET /dashboard`` (the required operations page),
+``/ui`` (the same page) and its assets under ``/ui/static/*``.
 
 The console is a pure client of the public HTTP API; nothing here reads service
 state or touches authentication.
@@ -30,5 +31,6 @@ def register_ui(app: FastAPI) -> None:
     async def console() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers=SECURITY_HEADERS)
 
-    app.add_api_route("/ui", console, methods=["GET"], include_in_schema=False)
+    for path in ("/dashboard", "/ui"):
+        app.add_api_route(path, console, methods=["GET"], include_in_schema=False)
     app.mount("/ui/static", StaticFiles(directory=STATIC_DIR), name="ui-static")

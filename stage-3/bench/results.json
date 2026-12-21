@@ -1,0 +1,210 @@
+{
+  "stage": 2,
+  "measured_at_commit": "95748a1a799d6ec7cbfd878d25dfc4d9da1f3d90",
+  "machine": "Apple arm64, 10 cores; Python 3.12.16",
+  "score": "100 * (start_loss - loss) / start_loss against the stage 2 starting policy (app/planner_lib/starting.py), per quarter",
+  "harness_files_read": [
+    "challenges/exposure/test/world_1.py",
+    "challenges/exposure/test/world_2.py",
+    "challenges/exposure/test/held.py"
+  ],
+  "harness_files_not_read": "the held-quarter key and every stage 3-4 file",
+  "seeds": {
+    "tuning_default": "100-109",
+    "tuning_largest": "100-104",
+    "held_out": "5000-5019, default and largest"
+  },
+  "constants": {
+    "from": "screens on tuning seeds; no constant changed after the held-out run",
+    "horizon": "7 (swept 1,3,5,7,10,14)",
+    "gap_percent": "35 (swept 0-50: flat above 20)",
+    "tau": "10 (mean days to exploitation in world_1.exploit_day; swept 10,20: flat)",
+    "exploit_percent": "30 (swept 0,30,100: flat)",
+    "leftover": "2 (swept 0-8: flat 1-2)",
+    "spread": "2 (swept 0-6: flat 0-3, 6 worse)",
+    "PRIOR": "20 (not swept)"
+  },
+  "families_on_tuning_seeds_100_104_mean_score": {
+    "start": 0.0,
+    "unshared": 60.23,
+    "myopic": 62.18,
+    "best": 64.85
+  },
+  "screened_and_rejected": {
+    "value for keeping packages up to date (prevention)": "62.9 to 28.2 against 63.1 without it, worse as weighted more",
+    "holding back a shared upgrade that would reach more later": "no measurable gain (64.09 against 64.13)",
+    "weighting shared against single upgrades": "58.6 to 61.2 at the extremes; 100% is best",
+    "several common targets per shared package": "identical losses at 0, 2, 6 and 12, so removed"
+  },
+  "held_out": {
+    "start": {
+      "mean_score": 0.0,
+      "worst_score": 0.0,
+      "mean_loss": 126259718,
+      "violations": 0,
+      "first_violation": null,
+      "plan_ms_p50": 14.3,
+      "plan_ms_p99": 77.0,
+      "plan_ms_max": 335.7
+    },
+    "myopic": {
+      "mean_score": 62.19,
+      "worst_score": 37.08,
+      "mean_loss": 44546841,
+      "violations": 0,
+      "first_violation": null,
+      "plan_ms_p50": 8.2,
+      "plan_ms_p99": 40.0,
+      "plan_ms_max": 127.5
+    },
+    "unshared": {
+      "mean_score": 60.53,
+      "worst_score": 34.49,
+      "mean_loss": 46563625,
+      "violations": 0,
+      "first_violation": null,
+      "plan_ms_p50": 9.0,
+      "plan_ms_p99": 42.5,
+      "plan_ms_max": 151.8
+    },
+    "best": {
+      "mean_score": 64.98,
+      "worst_score": 41.19,
+      "mean_loss": 41248517,
+      "violations": 0,
+      "first_violation": null,
+      "plan_ms_p50": 8.8,
+      "plan_ms_p99": 42.3,
+      "plan_ms_max": 133.5
+    }
+  },
+  "max_volume_latency": {
+    "spread_slots18": {
+      "exposures": 26362,
+      "upgrades": 5136,
+      "slots_taken": 18,
+      "median_ms": 32.2,
+      "max_ms": 54.2,
+      "violation": null
+    },
+    "spread_slots1000": {
+      "exposures": 26362,
+      "upgrades": 7500,
+      "slots_taken": 1000,
+      "median_ms": 30.5,
+      "max_ms": 50.6,
+      "violation": null
+    },
+    "piled_slots18": {
+      "exposures": 87524,
+      "upgrades": 5400,
+      "slots_taken": 18,
+      "median_ms": 68.4,
+      "max_ms": 114.4,
+      "violation": null
+    },
+    "piled_slots1000": {
+      "exposures": 87524,
+      "upgrades": 7548,
+      "slots_taken": 1000,
+      "median_ms": 67.4,
+      "max_ms": 85.3,
+      "violation": null
+    },
+    "one_slots18": {
+      "exposures": 85950,
+      "upgrades": 300,
+      "slots_taken": 1,
+      "median_ms": 56.4,
+      "max_ms": 82.6,
+      "violation": null
+    },
+    "one_slots1000": {
+      "exposures": 85950,
+      "upgrades": 300,
+      "slots_taken": 1,
+      "median_ms": 53.4,
+      "max_ms": 90.1,
+      "violation": null
+    }
+  },
+  "http_against_service_with_harness_audit": [
+    {
+      "seed": 5000,
+      "profile": "default",
+      "broke": null,
+      "loss": 19244950,
+      "same_loss_as_in_process": true,
+      "calls": 6541,
+      "slowest_request_ms": 14.3,
+      "plan_request_ms_p50": 3.3,
+      "plan_request_ms_p99": 14.4
+    },
+    {
+      "seed": 5001,
+      "profile": "default",
+      "broke": null,
+      "loss": 26228783,
+      "same_loss_as_in_process": true,
+      "calls": 6249,
+      "slowest_request_ms": 113.3,
+      "plan_request_ms_p50": 3.1,
+      "plan_request_ms_p99": 9.8
+    },
+    {
+      "seed": 5002,
+      "profile": "default",
+      "broke": null,
+      "loss": 24422554,
+      "same_loss_as_in_process": true,
+      "calls": 6261,
+      "slowest_request_ms": 26.1,
+      "plan_request_ms_p50": 3.0,
+      "plan_request_ms_p99": 26.1
+    },
+    {
+      "seed": 5000,
+      "profile": "largest",
+      "broke": null,
+      "loss": 79075180,
+      "same_loss_as_in_process": true,
+      "calls": 13880,
+      "slowest_request_ms": 27.4,
+      "plan_request_ms_p50": 5.1,
+      "plan_request_ms_p99": 24.0
+    },
+    {
+      "seed": 5001,
+      "profile": "largest",
+      "broke": null,
+      "loss": 57576807,
+      "same_loss_as_in_process": true,
+      "calls": 13267,
+      "slowest_request_ms": 40.7,
+      "plan_request_ms_p50": 4.1,
+      "plan_request_ms_p99": 25.8
+    }
+  ],
+  "populated_load_probe": {
+    "script": "stage-2/bench/probe_populated.py",
+    "reads": "400 requests, concurrency 50, largest quarter at day 120, plans in flight",
+    "latency_ms": {
+      "/summary": {
+        "p50": 7.42,
+        "p95": 59.4,
+        "p99": 62.55,
+        "max": 67.29
+      },
+      "/exposures?limit=500": {
+        "p50": 35.11,
+        "p95": 74.92,
+        "p99": 91.34,
+        "max": 95.5
+      }
+    },
+    "plan_max_ms": 50.5,
+    "errors": 0
+  },
+  "time_bound": "bounded passes over the snapshot and one sort, no search or clock; a plan is identical on any CPU. 3x slower at max volume is about 0.35 s of the 1 s limit (extrapolated from the slowest of 42 runs, not throttled).",
+  "headroom": "with 2x/4x/20x the slots the same family scores about 82/85/86 on tuning seeds: slot capacity is the binding limit"
+}

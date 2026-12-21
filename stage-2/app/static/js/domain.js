@@ -1,22 +1,15 @@
 // Pure presentation of specification rules (§§3, 9, 11) over service data.
+import { compareVersions } from "./versions.js";
+
 const numberFormat = new Intl.NumberFormat("en-US");
 export const num = (value) => numberFormat.format(value);
 export const day = (value) => (value === null || value === undefined ? "—" : `Day ${value}`);
 export const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
 
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] !== right[i]) return left[i] - right[i];
-  }
-  return 0;
-}
-
-export function inRanges(version, ranges) {
+export function inRanges(ecosystem, version, ranges) {
   return ranges.some((range) =>
-    (range.introduced === null || compareVersions(version, range.introduced) >= 0) &&
-    (range.fixed === null || compareVersions(version, range.fixed) < 0));
+    (range.introduced === null || compareVersions(ecosystem, version, range.introduced) >= 0) &&
+    (range.fixed === null || compareVersions(ecosystem, version, range.fixed) < 0));
 }
 
 export function describeRange(range) {
