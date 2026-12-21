@@ -281,6 +281,37 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
         exps3 = {e["advisory_id"]: e for e in self.client.request("GET", "/exposures", token="tok-t1").json()["exposures"]}
         self.assertEqual(exps3["ADV-S90"]["fix_by"], 11)
 
+        # Summary risk on day 7 immediately reflects updated criticality=5
+        sum_day7 = self.client.request("GET", "/summary", token="tok-ops").json()
+        expected_day7_risk = sum(
+            expected_weight(criticality=5, severity=sev, exploited_day=None, fix_by=exps3[aid]["fix_by"], day=7)
+            for aid, sev in tiers
+        )
+        self.assertEqual(sum_day7["risk"], expected_day7_risk)
+
+        # Plan on day 7 (7 % 7 == 0, old window) must NOT include d1 (now windows=[2, 5]),
+        # while plan on day 9 (9 % 7 == 2, new window) DOES include d1!
+        p_day7 = self.client.request(
+            "POST",
+            "/plans",
+            token="tok-ops",
+            idempotency_key=new_key(),
+            json_body={"day": 7, "slots": 5},
+        )
+        self.assertEqual(p_day7.status, 201)
+        self.assertEqual(p_day7.json()["plan"]["upgrades"], [])
+
+        p_day9 = self.client.request(
+            "POST",
+            "/plans",
+            token="tok-ops",
+            idempotency_key=new_key(),
+            json_body={"day": 9, "slots": 5},
+        )
+        self.assertEqual(p_day9.status, 201)
+        self.assertEqual(len(p_day9.json()["plan"]["upgrades"]), 1)
+        self.assertEqual(p_day9.json()["plan"]["upgrades"][0]["deployment_id"], "d1")
+
         # Day 11: overdue is STILL false (highest_accepted_day == fix_by)
         self._release("dummy", "1.0.0", 11)
         exps_day11 = {e["advisory_id"]: e for e in self.client.request("GET", "/exposures", token="tok-t1").json()["exposures"]}
@@ -499,6 +530,16 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
         self.assertEqual(len(p_one.json()["plan"]["upgrades"]), 1)
         self.assertEqual(p_one.json()["plan"]["upgrades"][0]["deployment_id"], "d2")
 
+        p_max = self.client.request(
+            "POST",
+            "/plans",
+            token="tok-ops",
+            idempotency_key=new_key(),
+            json_body={"day": 16, "slots": 1000},
+        )
+        self.assertEqual(p_max.status, 201)
+        self.assertEqual(p_max.json()["plan"]["slots"], 1000)
+
         # Invalid slots -> 422
         for bad_slots in (-1, 1001, True, "1"):
             assert_error(
@@ -508,7 +549,7 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
                     "/plans",
                     token="tok-ops",
                     idempotency_key=new_key(),
-                    json_body={"day": 16, "slots": bad_slots},
+                    json_body={"day": 17, "slots": bad_slots},
                 ),
                 422,
                 "validation_failed",

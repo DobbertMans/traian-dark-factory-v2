@@ -339,15 +339,16 @@ class TestContractAuthValidation(unittest.TestCase):
         assert_error(self, self.client.request("GET", "/deployments/d1", token="tok-t1"), 401, "unauthenticated")
         self.assertEqual(self.client.request("GET", "/deployments/d1", token="tok-t1-v2").status, 200)
 
-        # Previously held token cannot be reused by any caller -> 409 token_taken
-        reuse_old = self.client.request(
-            "POST",
-            "/tokens",
-            token="tok-ops",
-            idempotency_key=new_key(),
-            json_body={"team_id": "t2", "token": "tok-t1", "day": 2},
-        )
-        assert_error(self, reuse_old, 409, "token_taken")
+        # Previously held token or currently held ops_token cannot be reused -> 409 token_taken
+        for taken_tok in ("tok-t1", "tok-t1-v2", "tok-ops"):
+            reuse_tok = self.client.request(
+                "POST",
+                "/tokens",
+                token="tok-ops",
+                idempotency_key=new_key(),
+                json_body={"team_id": "t2", "token": taken_tok, "day": 2},
+            )
+            assert_error(self, reuse_tok, 409, "token_taken")
 
         # Rotate feed and scanner tokens
         rot_feed = self.client.request(
@@ -549,6 +550,41 @@ class TestContractAuthValidation(unittest.TestCase):
             )
             assert_error(self, res, 422, "validation_failed")
 
+        # Severity and likelihood bounds & bool rejection
+        for bad_sev in (-1, 101, True, False, "50"):
+            res = self.client.request(
+                "POST",
+                "/advisories",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={
+                    "advisory_id": "BAD-SEV",
+                    "package": "a",
+                    "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}],
+                    "severity": bad_sev,
+                    "likelihood": 100,
+                    "day": 0,
+                },
+            )
+            assert_error(self, res, 422, "validation_failed")
+
+        for bad_lik in (-1, 1001, True, False, "100"):
+            res = self.client.request(
+                "POST",
+                "/advisories",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={
+                    "advisory_id": "BAD-LIK",
+                    "package": "a",
+                    "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}],
+                    "severity": 50,
+                    "likelihood": bad_lik,
+                    "day": 0,
+                },
+            )
+            assert_error(self, res, 422, "validation_failed")
+
     def test_check_precedence_and_stale_time(self) -> None:
         # Advance highest accepted day to 10 via valid release
         self.assertEqual(
@@ -644,6 +680,31 @@ class TestContractAuthValidation(unittest.TestCase):
             422,
             "validation_failed",
         )
+        # 4b) invalid body with an already-used Idempotency-Key -> 422 (step 4 beats step 5)
+        k_used = new_key("used-422")
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=k_used,
+                json_body={"package": "libz", "version": "1.1.5", "day": 10},
+            ).status,
+            201,
+        )
+        assert_error(
+            self,
+            self.client.request(
+                "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=k_used,
+                json_body={"package": "libz", "version": "bad-ver", "day": 10},
+            ),
+            422,
+            "validation_failed",
+        )
+
         # 5) repeated key (§12) beats stale_time (409)
         key_day10 = new_key("rep")
         first = self.client.request(
