@@ -1,0 +1,587 @@
+{
+  "stage": 2,
+  "track": "exposure",
+  "sources": {
+    "tester": {
+      "commit": "a07bab97e1bb6ec0d3cdbb4411dd4ecdc635a9dd",
+      "file": "stages/stage-2/requirements_tester.json",
+      "count": 21
+    },
+    "reviewer": {
+      "commit": "c01b8079f25bbfcaf4f555f23a1724e266f11c36",
+      "file": "stages/stage-2/requirements_reviewer.json",
+      "count": 34
+    }
+  },
+  "total_count": 55,
+  "requirements": [
+    {
+      "source": "tester",
+      "id": "REQ-S2-1.1",
+      "section": "intro",
+      "category": "baseline",
+      "rule": "Stage 1 requirements continue to apply with Stage 2 modifications",
+      "details": "All Stage 1 invariants, endpoints, auth/permissions, §4 check precedence order, §9 exposure lifecycle and fix_by rules, §11 weights and summary, §12 idempotency, §13 export/import, and §2 latency/concurrency/SIGKILL persistence bounds continue to apply unless explicitly amended by Stage 2."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-2.1",
+      "section": "Ecosystems",
+      "category": "domain",
+      "rule": "Four ecosystems and composite (ecosystem, package) identity",
+      "details": "Every package belongs to one of plain, wren, heron, or crane. Package identity is (ecosystem, package) together: identical package names in different ecosystems have independent releases, yanks, advisories, running packages, exposures, and plan upgrades (at most one upgrade per (deployment_id, ecosystem, package) per plan, and a single scan may include the same package name in different ecosystems)."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-2.2",
+      "section": "Ecosystems",
+      "category": "contract",
+      "rule": "Optional ecosystem on input (default plain) and mandatory ecosystem on output",
+      "details": "POST /releases, POST /advisories, each item in POST /deployments/{id}/scans packages, and POST /yanks accept optional ecosystem defaulting to plain when omitted; any value other than plain, wren, heron, or crane (including null or non-string) returns 422 validation_failed. All response records naming a package (release, advisory, deployment.packages[], exposure, plan.upgrades[], yank) always include ecosystem."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-2.3",
+      "section": "Ecosystems",
+      "category": "ordering",
+      "rule": "Deployment packages ordered by (ecosystem, package)",
+      "details": "In POST /deployments/{id}/scans, GET /deployments/{id}, and POST /deployments/{id}/changes, deployment.packages is sorted ascending by ecosystem name, then package name, each compared character-by-character as a string (crane < heron < plain < wren)."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-2.4",
+      "section": "Ecosystems",
+      "category": "endpoint",
+      "rule": "GET /exposures ecosystem query filter",
+      "details": "GET /exposures accepts optional query parameter ecosystem (must be one of plain, wren, heron, crane; any other value including empty string returns 422 validation_failed). Returns only open exposures in that ecosystem while preserving (deployment_id, advisory_id) ordering and compatibility with deployment_id, limit, and after pagination."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-3.1",
+      "section": "Versions",
+      "category": "validation",
+      "rule": "Version length, syntax validation, equivalence, and raw text preservation",
+      "details": "Every input version (release, advisory range bound, scan package, yank) must be a string of at most 64 characters valid in its package's ecosystem, else 422 validation_failed. Two versions are the same version iff neither is older than the other in that ecosystem's order; release uniqueness, scan release lookup, yank release matching, advisory range checks, and strict-newer plan checks use this semantic equivalence. Outputs preserve input text: releases and yanks return version as released, ranges as published, deployment.packages and exposure.version as latest scan wrote, and plan.upgrades as released/planned."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-3.2",
+      "section": "Versions/plain",
+      "category": "versions",
+      "rule": "plain version format and ordering",
+      "details": "MAJOR.MINOR.PATCH where each component is a decimal non-negative integer of 1 to 9 digits with no leading zeros (except 0 itself). Compares numerically component-by-component."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-3.3",
+      "section": "Versions/wren",
+      "category": "versions",
+      "rule": "wren version format and ordering",
+      "details": "MAJOR.MINOR.PATCH (three numbers), optional '-' + pre-release (dot-separated identifiers of [0-9A-Za-z-]+; digit-only pre-release identifiers must be valid numbers without leading zeros and <=9 digits), optional '+' + build metadata (dot-separated identifiers of [0-9A-Za-z-]+). Orders by: (1) MAJOR.MINOR.PATCH numerically, (2) no pre-release > has pre-release, (3) pre-release identifiers left-to-right (numeric as integer, alphanumeric as ASCII string, numeric > alphanumeric, shorter prefix < longer), (4) build metadata ignored for ordering and equivalence."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-3.4",
+      "section": "Versions/heron",
+      "category": "versions",
+      "rule": "heron version format and ordering",
+      "details": "Optional <epoch>! (number, default 0), release of 1 to 5 dot-separated numbers, and at most one suffix (a<N>, b<N>, rc<N>, .post<N>, or .dev<N> where <N> is a number). Orders by: (1) epoch as number, (2) release components as numbers with shorter padded with trailing zeros, (3) suffix precedence .dev < a < b < rc < (no suffix) < .post, (4) suffix number."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-3.5",
+      "section": "Versions/crane",
+      "category": "versions",
+      "rule": "crane version format and ordering",
+      "details": "Optional <epoch>: (number, default 0), upstream part starting with a digit, and optional -<revision> (default '0'). Upstream and revision are >=1 chars from [0-9A-Za-z.+~] with any digit run <= 9 digits (leading zeros allowed). Compares epoch as number, then upstream, then revision. Parts split from left into alternating non-digit run and digit run: digit runs compare as numbers (empty = 0); non-digit runs compare char-by-char with order '~' < end-of-run < ASCII letters < '.' < '+'."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-3.6",
+      "section": "Versions",
+      "category": "validation",
+      "rule": "Advisory range validation and matching in ecosystem order",
+      "details": "Advisory range bounds are parsed in the advisory's ecosystem. When both introduced and fixed are non-null, introduced must be strictly older than fixed in that ecosystem's order (equivalent or newer -> 422 validation_failed). Version v is inside iff (introduced is null or v >= introduced) and (fixed is null or v < fixed) in ecosystem order."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-4.1",
+      "section": "Plans",
+      "category": "planning",
+      "rule": "Shared-slot plan accounting and §1 Rules 3 and 4",
+      "details": "In POST /plans, all upgrades of a single wren, heron, or crane package (ecosystem, package) to the same canonical version share 1 slot across any number of deployments; upgrades to different versions or different packages/ecosystems take separate slots; each plain upgrade takes 1 slot of its own. §1 Rule 3 requires: total slots used <= slots, at most one upgrade per (deployment_id, ecosystem, package), deployment in maintenance window (day mod 7 in windows) and NOT frozen on day, package currently running on deployment, and target version released, NOT yanked, and strictly newer than running version. §1 Rule 4 requires: fewer than slots slots are used only when no further upgrade allowed by Rule 3 would close an open exposure."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-4.2",
+      "section": "A starting policy",
+      "category": "planning",
+      "rule": "Planning policy freedom and release-string naming",
+      "details": "Implementations may use any policy satisfying §1 Rules 3 and 4 (with Stage 2 shared slots, yanks, freezes, and ecosystem version order); every upgrade emitted in POST /plans must name a non-yanked released version as it was released."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-5.1",
+      "section": "Yanked releases",
+      "category": "endpoint",
+      "rule": "POST /yanks contract",
+      "details": "Caller: feed (403 for other roles; requires Idempotency-Key). Body: {ecosystem (optional, default plain), package, version, day}. Unknown release in (ecosystem, package) -> 409 unknown_release; already yanked release -> 409 already_yanked; day < highest_accepted_day -> 409 stale_time (checked per §4 order after body validation and §12 idempotency). Returns HTTP 200 {\"yank\": {\"ecosystem\", \"package\", \"version\", \"day\"}} with version formatted as originally released, and advances highest_accepted_day."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-5.2",
+      "section": "Yanked releases",
+      "category": "domain",
+      "rule": "Yanked release semantics for plans and scans",
+      "details": "Once a release is yanked, no subsequent plan may upgrade to it (or any equivalent version string). Scans may still report a yanked release without returning 409 unknown_release, and exposures open/remain open/close normally."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-6.1",
+      "section": "Freezes",
+      "category": "endpoint",
+      "rule": "POST /freezes contract",
+      "details": "Caller: team (own deployments only) or ops (403 for feed/scanner; requires Idempotency-Key). Body: {deployment_id, from, until, day} where day >= 0, from >= day, until >= from (all non-bool integers; invalid -> 422 validation_failed). Unknown deployment_id, or another team's deployment_id for a team caller -> 404 not_found. Multiple/overlapping freezes on the same deployment are permitted. Returns HTTP 201 {\"freeze\": {\"deployment_id\", \"from\", \"until\", \"day\"}} and advances highest_accepted_day."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-6.2",
+      "section": "Freezes",
+      "category": "domain",
+      "rule": "Freeze effect on plans",
+      "details": "A deployment is frozen on every day d where from <= d <= until for any of its freezes (inclusive endpoints). On any day a deployment is frozen, POST /plans must include zero upgrades for that deployment regardless of its maintenance windows; freezes do not alter running packages, exposure weights, or GET /summary."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-7.1",
+      "section": "Upgrades",
+      "category": "state_transfer",
+      "rule": "Stage-1 to Stage-2 state import and exact idempotency replay",
+      "details": "POST /_test/import accepts a document exported by the Stage-1 service and returns 204. All imported packages, releases, advisories, running packages, exposures, and plans belong to ecosystem plain; the quarter continues from the exported highest_accepted_day with all teams, deployments, active/retired tokens, exposure opened_day/fix_by values, and plans intact. Any §12 idempotency response completed before the Stage-1 export is replayed with its exact original status and body."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-7.2",
+      "section": "Upgrades",
+      "category": "state_transfer",
+      "rule": "Stage-2 export/import round-trip and SIGKILL persistence",
+      "details": "GET /_test/export and POST /_test/import preserve all Stage-2 state (all four ecosystems, releases, yanks, advisories, exploited_day, deployments, scans, changes, freezes, exposures with original opened_day and fix_by, plans, active/retired tokens, highest_accepted_day, and §12 idempotency history), and all acknowledged Stage-2 state survives SIGKILL restarts."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-8.1",
+      "section": "Dashboard",
+      "category": "ui",
+      "rule": "GET /dashboard unauthenticated local serving",
+      "details": "GET /dashboard returns HTTP 200 without an Authorization header, is served directly by the service, and makes zero requests to any external host (works with no outbound network)."
+    },
+    {
+      "source": "tester",
+      "id": "REQ-S2-8.2",
+      "section": "Dashboard",
+      "category": "ui",
+      "rule": "GET /dashboard required elements, visibility states, filtering, and refresh",
+      "details": "Dashboard exposes exact data-testid attributes: dashboard-token (input), dashboard-open (button), dashboard-refresh (button), dashboard-error, summary-day, summary-open-exposures, summary-overdue, summary-exploited-open, summary-risk (each plain decimal integer), exposures-ecosystem (<select> with options '', 'plain', 'wren', 'heron', 'crane'), exposures (container holding the first 50 exposures of GET /exposures in the chosen ecosystem in order), and per-row exposure-{deployment_id}/{advisory_id}, -package ('<ecosystem> <package>'), -version, -due (plain decimal integer fix_by), and -state ('exploited' > 'overdue' > 'open'). Before dashboard-open succeeds, no summary-* or exposure-* element is visible. When token is not the ops token, dashboard-error is visible with a message and no part of the fleet is shown; otherwise dashboard-error is absent or hidden. dashboard-refresh reloads data keeping the token and ecosystem filter."
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-001",
+      "section": "Stage 2 Intro",
+      "category": "continuity",
+      "requirement": "All Stage 1 requirements (§§1–14) continue to apply in Stage 2 except where explicitly changed or extended by stage-2.md, with every reference to a package in §§1–14 referring to an (ecosystem, package) pair.",
+      "acceptance_criteria": [
+        "All Stage 1 endpoints, authentication/authorization rules, monotonic day clock, exposure fix_by immutability, risk weight formula, pagination, error codes, and persistence guarantees remain intact.",
+        "Invariants 1, 2, and 5 continue to hold unchanged, scoped to (ecosystem, package) pairs."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-002",
+      "section": "§2 / Deployment",
+      "category": "deployment",
+      "requirement": "stage-2/ delivers a Dockerfile and updated RUN.md targeting stage-2/ that build and start the service without manual setup, honoring -e PORT=<port>, requiring zero outbound network access at runtime, reaching GET /health 200 within 60s under 2 vCPU and 3 GiB RAM, and responding within 1s per request.",
+      "acceptance_criteria": [
+        "stage-2/RUN.md references stage-2/ (not stage-1/).",
+        "Docker image builds cleanly and starts with --network none and -e PORT=<port>, returning 200 on GET /health within 60s.",
+        "stage-1/ remains completely untouched."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-003",
+      "section": "Ecosystems",
+      "category": "ecosystems",
+      "requirement": "Every package belongs to one of four ecosystems: plain, wren, heron, or crane. Package identity is (ecosystem, package) together: identical package names in different ecosystems are distinct packages with independent releases, yanks, advisories, exposures, and plan upgrades, and a deployment may run both simultaneously.",
+      "acceptance_criteria": [
+        "Releasing, yanking, or publishing an advisory for (wren, libz) does not collide with or affect (crane, libz).",
+        "A single scan may include both (wren, libz) and (crane, libz) on the same deployment; duplicate (ecosystem, package) in the same scan still returns 422 validation_failed.",
+        "An advisory for (wren, libz) exposes only deployments running (wren, libz), never (crane, libz)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-004",
+      "section": "Ecosystems",
+      "category": "ecosystems",
+      "requirement": "POST /releases, POST /advisories, each item in POST /deployments/{id}/scans packages[], and POST /yanks accept an optional ecosystem field that defaults to \"plain\" when omitted; any value other than plain, wren, heron, or crane returns 422 validation_failed.",
+      "acceptance_criteria": [
+        "Omitting ecosystem in POST /releases, POST /advisories, scan packages[], or POST /yanks treats the package as ecosystem \"plain\".",
+        "Supplying an invalid ecosystem (e.g. \"\", \"Plain\", \"npm\", null, integer) returns 422 validation_failed and mutates no state."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-005",
+      "section": "Ecosystems",
+      "category": "ecosystems",
+      "requirement": "Every API response record that names a package includes \"ecosystem\" alongside \"package\": releases, advisories, deployment packages[], exposures, plan upgrades[], and yanks.",
+      "acceptance_criteria": [
+        "POST /releases returns {\"release\": {\"ecosystem\", \"package\", \"version\", \"day\"}}.",
+        "POST /advisories, GET /advisories/{id}, and POST /advisories/{id}/exploited include \"ecosystem\" on the advisory object.",
+        "GET /deployments/{id}, POST /deployments/{id}/scans, and POST /deployments/{id}/changes include \"ecosystem\" on every element of deployment.packages.",
+        "GET /exposures includes \"ecosystem\" on every exposure object.",
+        "POST /plans includes \"ecosystem\" on every element of plan.upgrades.",
+        "POST /yanks returns {\"yank\": {\"ecosystem\", \"package\", \"version\", \"day\"}}."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-006",
+      "section": "Ecosystems",
+      "category": "ecosystems",
+      "requirement": "A deployment's packages list in API responses is ordered ascending by ecosystem name, then by package name, each compared character by character as a string (§3).",
+      "acceptance_criteria": [
+        "For a deployment running packages across multiple ecosystems, deployment.packages is sorted lexicographically by (ecosystem, package) (e.g., crane before heron before plain before wren, and within an ecosystem by package name)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-007",
+      "section": "Ecosystems",
+      "category": "exposures_query",
+      "requirement": "GET /exposures accepts an optional query parameter ecosystem returning only open exposures of packages in that ecosystem; any invalid ecosystem value returns 422 validation_failed.",
+      "acceptance_criteria": [
+        "GET /exposures?ecosystem=heron returns only open exposures whose ecosystem is heron, preserving (deployment_id, advisory_id) ordering and combining cleanly with deployment_id, limit, after, and team visibility rules.",
+        "GET /exposures?ecosystem=unknown or GET /exposures?ecosystem= returns 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-008",
+      "section": "Versions",
+      "category": "versions",
+      "requirement": "Wherever a version is expected (releases, advisory range bounds, scans, yanks), text that is not valid in the package's ecosystem syntax or is longer than 64 characters returns 422 validation_failed; advisory range bounds (introduced, fixed) are validated and ordered in the advisory's ecosystem.",
+      "acceptance_criteria": [
+        "A version string of length 65 or more returns 422 validation_failed even if syntactically valid.",
+        "A version valid in one ecosystem (e.g. heron 2.0 or crane 1.2-3 or wren 1.0.0-rc.1) is rejected with 422 validation_failed when submitted for an incompatible ecosystem (e.g. plain).",
+        "Advisory ranges with non-null introduced and fixed that fail introduced < fixed under the advisory's ecosystem comparator (including equivalent versions) return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-009",
+      "section": "Versions",
+      "category": "versions",
+      "requirement": "Two versions in an ecosystem are the same version when neither is older than the other, even if written differently; every version comparison and every rule referencing a released version uses version equivalence rather than raw string equality.",
+      "acceptance_criteria": [
+        "Releasing a version equivalent to an already-released version (e.g. heron 2.0 then 2.0.0, wren 1.4.0+a then 1.4.0+b, crane 1.2 then 1.2-0 or 1.02) returns 409 already_released.",
+        "Scanning a deployment with an equivalent spelling of a released version succeeds (does not return 409 unknown_release).",
+        "Yanking via an equivalent spelling of a released version matches that release and prevents plans from upgrading to it under any equivalent spelling.",
+        "Advisory range membership and plan strictly-newer checks treat equivalent versions as equal (neither older nor newer)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-010",
+      "section": "Versions",
+      "category": "versions",
+      "requirement": "Records preserve version strings as specified: a release keeps its text as released, advisory ranges keep their bounds as published, deployment packages and exposure versions keep the text as the latest scan wrote them, plan upgrades keep the text as the plan wrote them, and yanks return the release's version as originally released.",
+      "acceptance_criteria": [
+        "If heron libz 2.0 is released and a scan reports 2.0.0, GET /deployments/{id} and GET /exposures report \"2.0.0\" while POST /yanks with \"2.0.0\" returns \"2.0\".",
+        "Advisory GET /advisories/{id} preserves range bound strings verbatim as published."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-011",
+      "section": "Versions",
+      "category": "versions",
+      "requirement": "A number (used in plain components, wren core and numeric pre-release identifiers, heron epochs/release components/suffix numbers, and crane epochs) is a non-negative base-10 integer of 1 to 9 digits with no leading zero (0 itself is allowed); string comparisons are character by character (§3).",
+      "acceptance_criteria": [
+        "0 and 999999999 are valid numbers.",
+        "00, 01, 1000000000 (10 digits), -1, and +1 are rejected with 422 validation_failed wherever a number is required."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-012",
+      "section": "Versions — plain",
+      "category": "versions",
+      "requirement": "plain versions have syntax MAJOR.MINOR.PATCH (three numbers separated by dots) and compare component by component as numbers, as in §3.",
+      "acceptance_criteria": [
+        "1.2.10 > 1.2.2; 0.0.0 is valid.",
+        "1.2, 1.2.3.4, 01.2.3, 1.2.3-rc1, and 1.2.3+b1 are rejected with 422 validation_failed in plain."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-013",
+      "section": "Versions — wren",
+      "category": "versions",
+      "requirement": "wren versions have syntax MAJOR.MINOR.PATCH[-prerelease][+build], where MAJOR/MINOR/PATCH are numbers, prerelease and build are dot-separated non-empty identifiers of [0-9A-Za-z-], and any all-digit prerelease identifier is numeric and must be a valid number (1–9 digits, no leading zero); all other prerelease identifiers are alphanumeric.",
+      "acceptance_criteria": [
+        "1.4.0, 1.4.0-rc.2, 1.4.0+exp.7, 1.4.0-rc.2+exp.7, 1.4.0-0, 1.4.0-01a, and 1.4.0+001 are valid wren versions.",
+        "Empty identifiers (1.4.0-, 1.4.0+, 1.4.0-a..b, 1.4.0+a..b), invalid chars (1.4.0-a_b, 1.4.0~1), leading-zero numeric prerelease (1.4.0-01, 1.4.0-00), and 10-digit numeric prerelease (1.4.0-1000000000) return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-014",
+      "section": "Versions — wren",
+      "category": "versions",
+      "requirement": "wren versions compare in order: (1) MAJOR.MINOR.PATCH numerically; (2) no pre-release is newer than any pre-release; (3) pre-releases compare identifier by identifier left to right: numeric vs numeric as numbers, alphanumeric vs alphanumeric as strings, numeric is NEWER than alphanumeric, and a shorter prefix is older than a longer one; (4) build metadata is ignored.",
+      "acceptance_criteria": [
+        "1.4.0-rc.2 < 1.4.0-rc.10 < 1.4.0.",
+        "Numeric prerelease identifier is strictly newer than alphanumeric: 1.0.0-alpha < 1.0.0-1 and 1.0.0-z < 1.0.0-0.",
+        "Shorter prefix is older: 1.0.0-rc < 1.0.0-rc.1.",
+        "Build metadata is ignored for equality and ordering: 1.4.0+a == 1.4.0+b == 1.4.0 and 1.4.0-rc.1+x == 1.4.0-rc.1+y."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-015",
+      "section": "Versions — heron",
+      "category": "versions",
+      "requirement": "heron versions have syntax [epoch!]release[suffix], where epoch is a number (default 0), release is 1 to 5 numbers separated by dots, and at most one suffix is permitted: a<num>, b<num>, rc<num>, .post<num>, or .dev<num> (with <num> a valid number); nothing else may follow the release.",
+      "acceptance_criteria": [
+        "2.0, 1.4.2, 1!0.3, 2.0rc1, 2.0a0, 2.0b2, 2.0.post3, 3.1.dev0, and 1.2.3.4.5 are valid heron versions.",
+        "6 release components (1.2.3.4.5.6), combined suffixes (2.0a1.dev0, 2.0.post1.dev0), leading-zero numbers (01!1.0, 1.0rc01), unknown suffixes (2.0alpha1, 2.0.rc1, 2.0post1), and bare suffixes without numbers (2.0rc) return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-016",
+      "section": "Versions — heron",
+      "category": "versions",
+      "requirement": "heron versions compare in order: (1) epoch as a number (default 0); (2) release component by component as numbers with shorter release padded on the right with zeros; (3) suffix order .dev < a < b < rc < (no suffix) < .post; (4) same suffix kind by its number.",
+      "acceptance_criteria": [
+        "0!2.0 == 2.0 == 2.0.0 == 2.0.0.0.0.",
+        "1!0.1 > 99.0.",
+        "2.0.dev9 < 2.0a0 < 2.0a2 < 2.0b0 < 2.0rc0 < 2.0 < 2.0.post0 < 2.0.post10."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-017",
+      "section": "Versions — crane",
+      "category": "versions",
+      "requirement": "crane versions have syntax [epoch:]upstream[-revision], where epoch is a number (default 0), upstream starts with an ASCII digit, upstream and revision are each 1+ characters from [0-9A-Za-z.+~], every digit run in upstream or revision is at most 9 digits and may have leading zeros, and a missing revision defaults to 0.",
+      "acceptance_criteria": [
+        "1.2, 1.2-3, 2:0.9~rc1-1, 1.10+dfsg.1, 1.02-00, and 0:1.2-0 are valid crane versions.",
+        "Upstream not starting with a digit (a1, ~1.0, .1), empty revision (1.2-), multiple colons or hyphens (1:2:3, 1.2-3-4), leading-zero epoch (01:1.2), 10+ consecutive digits in upstream or revision (1.1000000000, 1.2-1000000000), and disallowed chars (1.2_3, 1.2!3) return 422 validation_failed."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-018",
+      "section": "Versions — crane",
+      "category": "versions",
+      "requirement": "crane versions compare by epoch as a number, then upstream, then revision (missing revision is 0). Two parts split left to right into alternating non-digit runs (possibly empty) and digit runs (possibly empty); digit runs compare as integers (empty = 0), and non-digit runs compare char-by-char with order ~ < end-of-run < ASCII letters (A-Z < a-z) < . < +.",
+      "acceptance_criteria": [
+        "0:1.2 == 1.2 == 1.2-0 == 1.02-00.",
+        "1:0.1 > 9.9.",
+        "1.0~ < 1.0~rc1 < 1.0 < 1.0A < 1.0a < 1.0.1 < 1.0+dfsg.",
+        "1.2 < 1.10 and 1.2-1 < 1.2-2."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-019",
+      "section": "Plans",
+      "category": "plans",
+      "requirement": "In a plan, upgrades of one wren, heron, or crane package (ecosystem, package) to the same version (by ecosystem equivalence) share one slot across however many deployments; each upgrade of a plain package takes one slot of its own.",
+      "acceptance_criteria": [
+        "Upgrading (heron, libz) to 2.0 on d1, d2, and d3 consumes 1 slot total.",
+        "Upgrading (heron, libz) to 2.0 on d1 and to 2.1 on d2 consumes 2 slots; upgrading (crane, libz) to 2.0 on d3 consumes an additional slot.",
+        "Upgrading (plain, libz) to 2.0.0 on d1 and d2 consumes 2 slots."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-020",
+      "section": "Plans / Rule 3",
+      "category": "invariant",
+      "requirement": "Stage 2 Rule 3: Every upgrade in a plan for day d targets a deployment whose windows include (d mod 7) and that is NOT frozen on day d, an (ecosystem, package) the deployment currently runs, and a released non-yanked version strictly newer (in that ecosystem's order) than the running version; total slots used (by shared-slot accounting) is at most slots, with at most one upgrade per (deployment_id, ecosystem, package).",
+      "acceptance_criteria": [
+        "No upgrade targets a frozen deployment, an out-of-window deployment, an uninstalled (ecosystem, package), an unreleased version, a yanked release (under any equivalent spelling), or a version <= the running version.",
+        "Slot count computed via shared-slot accounting is <= plan.slots, and all (deployment_id, ecosystem, package) tuples in plan.upgrades are unique."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-021",
+      "section": "Plans / Rule 4",
+      "category": "invariant",
+      "requirement": "Stage 2 Rule 4: A plan's upgrades consume fewer than slots slots (by shared-slot accounting) only when no further upgrade allowed by Stage 2 Rule 3 would close an open exposure.",
+      "acceptance_criteria": [
+        "Whenever used_slots < plan.slots, no non-frozen in-window deployment running an exposed (ecosystem, package) not already upgraded in the plan has any released non-yanked version strictly newer than its running version that lies outside all ranges of at least one open exposure on that (deployment_id, ecosystem, package)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-022",
+      "section": "Yanked releases",
+      "category": "yanks",
+      "requirement": "POST /yanks (caller: feed, Idempotency-Key required per §12) accepts {\"ecosystem\"?: ..., \"package\": ..., \"version\": ..., \"day\": ...}, enforces monotonic day (§4) and valid version syntax, matches a released version by equivalence, and returns 200 {\"yank\": {\"ecosystem\", \"package\", \"version\": \"<as originally released>\", \"day\"}}.",
+      "acceptance_criteria": [
+        "Non-feed authenticated callers receive 403 forbidden; unauthenticated callers receive 401 unauthenticated.",
+        "Missing/invalid Idempotency-Key returns 422 validation_failed; same caller + key + path + body replays exact original response; same caller + key with different body/path returns 409 idempotency_key_reuse.",
+        "day < highest_accepted_day returns 409 stale_time.",
+        "If heron libz was released as \"2.0\" and yanked with \"2.0.0\", response returns \"version\": \"2.0\"."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-023",
+      "section": "Yanked releases",
+      "category": "yanks",
+      "requirement": "POST /yanks returns 409 unknown_release when no equivalent version has been released for that (ecosystem, package), and 409 already_yanked when that release was already yanked (on a new Idempotency-Key).",
+      "acceptance_criteria": [
+        "Yanking an unreleased version returns 409 unknown_release and does not advance highest_accepted_day.",
+        "Yanking an already-yanked release with a different Idempotency-Key (whether same or equivalent spelling) returns 409 already_yanked."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-024",
+      "section": "Yanked releases",
+      "category": "yanks",
+      "requirement": "From the yank onward, no plan may upgrade to the yanked release (Rule 3), while scans may still report a deployment running a yanked release.",
+      "acceptance_criteria": [
+        "After yanking a release, POST /plans never proposes that release (under any equivalent spelling), even if it is the only version closing an exposure.",
+        "POST /deployments/{id}/scans reporting a yanked release succeeds (200) rather than returning 409 unknown_release."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-025",
+      "section": "Freezes",
+      "category": "freezes",
+      "requirement": "POST /freezes (caller: team for own deployments or ops for any deployment, Idempotency-Key required per §12) accepts {\"deployment_id\", \"from\", \"until\", \"day\"} with integer days satisfying day <= from <= until and monotonic day >= highest_accepted_day, returning 201 {\"freeze\": {\"deployment_id\", \"from\", \"until\", \"day\"}}; unknown deployment or another team's deployment to a team caller returns 404 not_found.",
+      "acceptance_criteria": [
+        "feed and scanner callers receive 403 forbidden; unauthenticated callers receive 401 unauthenticated.",
+        "Team caller freezing another team's deployment or an unknown deployment receives 404 not_found; ops freezing an unknown deployment receives 404 not_found.",
+        "from < day, until < from, negative days, non-integers, or missing/extra fields return 422 validation_failed.",
+        "day < highest_accepted_day returns 409 stale_time.",
+        "Idempotency-Key behavior follows §12 (replays exact status/body on retry; 409 idempotency_key_reuse on mismatch)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-026",
+      "section": "Freezes",
+      "category": "freezes",
+      "requirement": "A deployment is frozen on every day d with from <= d <= until (inclusive) of each of its freezes; on any day it is frozen, a plan must not include any upgrade of that deployment regardless of its windows (Rule 3).",
+      "acceptance_criteria": [
+        "A freeze with from=12, until=15 blocks upgrades on days 12, 13, 14, and 15 even when (day % 7) is in deployment.windows, while allowing upgrades on day 11 and day 16 if in window.",
+        "Multiple and overlapping freezes on the same deployment all apply (union of frozen intervals).",
+        "Freezes do not prevent scans, exposure tracking, or summary risk calculation."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-027",
+      "section": "§2 / §12 / §13",
+      "category": "persistence",
+      "requirement": "All Stage 2 state — ecosystems, version text, yanks, freezes, and §12 idempotency records for all 9 mutating endpoints (including POST /yanks and POST /freezes) — survives container restarts and GET /_test/export -> POST /_test/import round-trips.",
+      "acceptance_criteria": [
+        "After SIGKILL/restart or export/import, yanked releases remain excluded from plans, active freezes still block plans, all ecosystem-scoped records retain exact version text, and idempotency keys for POST /yanks and POST /freezes replay accurately."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-028",
+      "section": "Upgrades",
+      "category": "state_transfer",
+      "requirement": "POST /_test/import accepts both Stage 2 exports and documents exported by the Stage 1 service (returning 204 atomically); every package in an imported Stage 1 export becomes ecosystem \"plain\", the quarter continues seamlessly, and any §12 response completed before the export replays with its exact original status and body.",
+      "acceptance_criteria": [
+        "Exporting state from the Stage 1 container and importing it into the Stage 2 container returns 204.",
+        "Imported releases, advisories, deployment packages, exposures, and plans appear under ecosystem \"plain\", preserving opened_day, fix_by, last_scan_day, tokens, and highest_accepted_day.",
+        "Replaying an Idempotency-Key completed before the Stage 1 export returns the exact original Stage 1 status code and JSON body byte-for-byte/value-for-value.",
+        "New Stage 2 operations (wren/heron/crane releases, yanks, freezes, plans) work seamlessly after importing a Stage 1 export.",
+        "Malformed or foreign import documents still return 422 validation_failed without mutating state."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-029",
+      "section": "Dashboard",
+      "category": "dashboard",
+      "requirement": "GET /dashboard serves the operations dashboard page with HTTP 200 without requiring any token, served entirely by the service itself and loading zero resources from any other host (SSR or CSR permitted).",
+      "acceptance_criteria": [
+        "GET /dashboard without Authorization header returns HTTP 200 HTML.",
+        "Loading /dashboard in a headless browser under --network none (or inspecting network requests) makes zero external-host requests and produces zero unexpected console/page/network errors."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-030",
+      "section": "Dashboard",
+      "category": "dashboard",
+      "requirement": "The dashboard exposes data-testid=\"dashboard-token\" (text input), \"dashboard-open\" (button), \"dashboard-refresh\" (button), and \"dashboard-error\". Before dashboard-open succeeds, no summary-* or exposure-* element is visible. When the token is not the ops token, dashboard-error is visible with a non-empty message and no part of the fleet is shown; otherwise dashboard-error is absent or hidden.",
+      "acceptance_criteria": [
+        "On initial load before dashboard-open succeeds, no element matching [data-testid^=\"summary-\"] or [data-testid^=\"exposure-\"] is visible, and dashboard-error is absent or hidden.",
+        "Submitting an invalid, empty, retired, or non-ops (team/feed/scanner) token shows dashboard-error with a message and hides/omits all summary-* and exposure-* elements (even if a valid ops fleet was previously open).",
+        "Submitting the valid ops token hides/removes dashboard-error and displays the fleet."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-031",
+      "section": "Dashboard",
+      "category": "dashboard",
+      "requirement": "After dashboard-open succeeds, the dashboard displays the five fields of GET /summary in elements with data-testid summary-day, summary-open-exposures, summary-overdue, summary-exploited-open, and summary-risk, each formatted strictly as a plain decimal integer.",
+      "acceptance_criteria": [
+        "Each of the five summary-* elements is visible and its text matches /^[0-9]+$/ equal to the corresponding integer field of GET /summary (no commas, units, prefixes, or abbreviations)."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-032",
+      "section": "Dashboard",
+      "category": "dashboard",
+      "requirement": "The dashboard exposes data-testid=\"exposures-ecosystem\" (a <select> with five options whose values are \"\", \"plain\", \"wren\", \"heron\", \"crane\") and container data-testid=\"exposures\" whose children are the exposure rows for the first 50 exposures of GET /exposures in the chosen ecosystem in that order; clicking dashboard-refresh reloads fleet state keeping the token and ecosystem filter.",
+      "acceptance_criteria": [
+        "exposures-ecosystem is a <select> containing exactly the five option values \"\", \"plain\", \"wren\", \"heron\", \"crane\".",
+        "Changing exposures-ecosystem updates the exposures container to show the first 50 (or all if <= 50) matching exposures in exact GET /exposures order.",
+        "When >50 exposures exist in the selected ecosystem, exactly 50 exposure rows appear as children of data-testid=\"exposures\".",
+        "Clicking dashboard-refresh after backend state changes updates summary-* and exposures while retaining the entered token and currently selected exposures-ecosystem value."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-033",
+      "section": "Dashboard",
+      "category": "dashboard",
+      "requirement": "Each exposure row in data-testid=\"exposures\" exposes data-testid=\"exposure-{deployment_id}/{advisory_id}\" and sub-elements -package (\"{ecosystem} {package}\"), -version (exposure version), -due (fix_by as plain decimal integer), and -state (\"exploited\" if exploited, else \"overdue\" if overdue, else \"open\").",
+      "acceptance_criteria": [
+        "exposure-{dep}/{adv}-package text equals \"{ecosystem} {package}\" (e.g. \"heron libz\").",
+        "exposure-{dep}/{adv}-version text equals the exposure's version field.",
+        "exposure-{dep}/{adv}-due text matches /^[0-9]+$/ equal to fix_by.",
+        "exposure-{dep}/{adv}-state text is \"exploited\" when both exploited and overdue are true (exploited takes precedence), \"overdue\" when not exploited and overdue is true, and \"open\" otherwise."
+      ]
+    },
+    {
+      "source": "reviewer",
+      "id": "REV-S2-034",
+      "section": "A starting policy",
+      "category": "planning_policy",
+      "requirement": "The Stage 2 starting policy extends §14 to (ecosystem, package), ecosystem version ordering, shared-slot accounting, non-frozen deployments, and non-yanked releases: walking exposures in §14 order, each chosen upgrade moves to the oldest released non-yanked version that closes the exposure and keeps total plan slots <= slots (passing over exposures no such version closes and continuing to the end of the list), naming the release as it was released.",
+      "acceptance_criteria": [
+        "Starting policy and any optimized Stage 2 planner satisfy Stage 2 Rules 3–4 (0 violations) and remain well within the 1s per-request timeout.",
+        "Upgrades produced by the starting policy use the release's original released version string.",
+        "Any optimized Stage 2 planner demonstrates reproducible quarter-loss improvement over the Stage 2 starting policy in stage-2/bench/results.json."
+      ]
+    }
+  ]
+}

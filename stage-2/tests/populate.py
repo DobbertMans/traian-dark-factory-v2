@@ -15,6 +15,7 @@ from collections import defaultdict
 from urllib.parse import urlsplit
 
 TEAMS, DEPLOYMENTS, PACKAGES, RELEASES_EACH, ADVISORIES = 20, 300, 100, 30, 600
+ECOSYSTEMS = ("plain", "wren", "heron", "crane")
 PACKAGES_PER_DEPLOYMENT, DAYS, SCANS_PER_DAY, SLOTS = 30, 180, 30, 12
 
 
@@ -38,8 +39,13 @@ class Client:
         return answer
 
 
+def package(number: int) -> dict[str, str]:
+    """A quarter of the packages is in each ecosystem."""
+    return {"ecosystem": ECOSYSTEMS[number % len(ECOSYSTEMS)], "package": f"p{number}"}
+
+
 def version(number: int) -> str:
-    return f"1.{number}.0"
+    return f"1.{number}.0"  # valid and in the same order in every ecosystem
 
 
 def reset_body(rng: random.Random) -> dict[str, object]:
@@ -62,7 +68,7 @@ def reset_body(rng: random.Random) -> dict[str, object]:
 
 def scan(client: Client, rng: random.Random, deployment: int, day: int) -> None:
     packages = [
-        {"package": f"p{n}", "version": version(rng.randrange(RELEASES_EACH // 2))}
+        {**package(n), "version": version(rng.randrange(RELEASES_EACH // 2))}
         for n in rng.sample(range(PACKAGES), PACKAGES_PER_DEPLOYMENT)
     ]
     client.call("POST", f"/deployments/d{deployment}/scans", "scanner", {"day": day, "packages": packages})
@@ -71,7 +77,7 @@ def scan(client: Client, rng: random.Random, deployment: int, day: int) -> None:
 def publish_advisory(client: Client, rng: random.Random, number: int, day: int) -> None:
     body = {
         "advisory_id": f"A{number}",
-        "package": f"p{number % PACKAGES}",
+        **package(number % PACKAGES),
         "ranges": [{"introduced": None, "fixed": version(rng.randrange(5, RELEASES_EACH))}],
         "severity": rng.randint(0, 100),
         "likelihood": rng.randint(0, 1000),
@@ -83,9 +89,9 @@ def publish_advisory(client: Client, rng: random.Random, number: int, day: int) 
 def main() -> None:
     client, rng = Client(sys.argv[1]), random.Random(1)
     client.call("POST", "/_test/reset", "", reset_body(rng))
-    for package in range(PACKAGES):
+    for package_number in range(PACKAGES):
         for number in range(RELEASES_EACH):
-            body = {"package": f"p{package}", "version": version(number), "day": 0}
+            body = {**package(package_number), "version": version(number), "day": 0}
             client.call("POST", "/releases", "feed", body)
     for deployment in range(DEPLOYMENTS):
         scan(client, rng, deployment, 0)
@@ -98,6 +104,10 @@ def main() -> None:
         publish_advisory(client, rng, number, day)
         if number % 10 == 0:
             client.call("POST", f"/advisories/A{number}/exploited", "feed", {"day": day})
+            yank = {**package(number % PACKAGES), "version": version(20 + number // PACKAGES), "day": day}
+            client.call("POST", "/yanks", "feed", yank)
+            freeze = {"deployment_id": f"d{number % DEPLOYMENTS}", "from": day, "until": day + 7, "day": day}
+            client.call("POST", "/freezes", "ops", freeze)
     print(client.call("GET", "/summary", "ops").decode())
     export = client.call("GET", "/_test/export", "")
     client.call("POST", "/_test/import", "", json.loads(export))

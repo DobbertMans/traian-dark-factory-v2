@@ -14,16 +14,16 @@ from app.domain import (
     Deployment,
     Exposure,
     FleetSnapshot,
+    Freeze,
+    PackageId,
     Plan,
     Range,
+    Release,
     Upgrade,
-    Version,
     exposure_weight,
-    format_version,
-    optional_version,
-    parse_version,
 )
 from app.storage import Record
+from app.versions import Version, parse_version
 
 
 class Caller(NamedTuple):
@@ -61,9 +61,10 @@ class State:
         self.known_tokens: set[str] = set()  # held now or earlier
         self.deployments: dict[str, Deployment] = {}
         self.advisories: dict[str, Advisory] = {}
-        self.advisories_by_package: dict[str, dict[str, Advisory]] = {}
-        self.releases: dict[str, list[Version]] = {}  # ascending
-        self.release_days: dict[str, dict[Version, int]] = {}
+        self.advisories_by_package: dict[PackageId, dict[str, Advisory]] = {}
+        self._releases: dict[tuple[PackageId, Version], Release] = {}
+        self._released_versions: dict[PackageId, list[Version]] = {}  # ascending
+        self._installable_versions: dict[PackageId, list[Version]] = {}  # ascending
         self.plans: dict[int, Plan] = {}
         self.responses: dict[tuple[str, str], CompletedResponse] = {}
         self._all_deployment_ids: list[str] = []  # ascending
@@ -76,8 +77,9 @@ class State:
     def current_token(self, caller: Caller) -> str:
         return next(token for token, holder in self.callers.items() if holder == caller)
 
-    def is_released(self, package: str, version: Version) -> bool:
-        return version in self.release_days.get(package, ())
+    def release(self, package: PackageId, version: Version) -> Release | None:
+        """The release of this version, however either of them is written."""
+        return self._releases.get((package, version))
 
     def deployment_ids(self, team_id: str | None) -> Sequence[str]:
         """Deployment ids in order: one team's, or all for None."""
@@ -96,6 +98,9 @@ class State:
                 if after is None or (deployment_id, advisory_id) > after:
                     yield exposures[advisory_id]
 
+    def ecosystem_of(self, exposure: Exposure) -> str:
+        return self.advisories[exposure.advisory_id].package.ecosystem
+
     def is_overdue(self, exposure: Exposure) -> bool:
         return self.highest_day > exposure.fix_by
 
@@ -111,8 +116,8 @@ class State:
             deployments=self.deployments,
             advisories=self.advisories,
             advisories_by_package=self.advisories_by_package,
-            releases=self.releases,
-            release_days=self.release_days,
+            releases=self._released_versions,
+            installable=self._installable_versions,
             plans=self.plans,
         )
 
@@ -168,22 +173,33 @@ class State:
             team_id=team_id,
             criticality=doc["criticality"],
             windows=tuple(doc["windows"]),
-            packages={name: parse_version(text) for name, text in doc["packages"].items()},
+            packages=dict(_load_package_version(entry) for entry in doc["packages"]),
             last_scan_day=doc["last_scan_day"],
             exposures={} if known is None else known.exposures,
+            freezes=[] if known is None else known.freezes,
         )
 
+    def _load_freeze(self, doc: dict[str, Any]) -> None:
+        freeze = Freeze(doc["deployment_id"], doc["first"], doc["last"])
+        self.deployments[freeze.deployment_id].freezes.append(freeze)
+
     def _load_release(self, doc: dict[str, Any]) -> None:
-        package, version = doc["package"], parse_version(doc["version"])
-        insort(self.releases.setdefault(package, []), version)
-        self.release_days.setdefault(package, {})[version] = doc["day"]
+        package, version = _load_package_version(doc)
+        known = self.release(package, version)
+        self._releases[package, version] = Release(package, version, doc["day"], doc["yanked_day"])
+        if known is None:
+            insort(self._released_versions.setdefault(package, []), version)
+            insort(self._installable_versions.setdefault(package, []), version)
+        if doc["yanked_day"] is not None:
+            self._installable_versions[package].remove(version)
 
     def _load_advisory(self, doc: dict[str, Any]) -> None:
+        package = _load_package(doc)
         advisory = Advisory(
             advisory_id=doc["advisory_id"],
-            package=doc["package"],
+            package=package,
             ranges=tuple(
-                Range(optional_version(r["introduced"]), optional_version(r["fixed"]))
+                Range(_load_bound(package, r["introduced"]), _load_bound(package, r["fixed"]))
                 for r in doc["ranges"]
             ),
             severity=doc["severity"],
@@ -200,7 +216,7 @@ class State:
 
     def _load_plan(self, doc: dict[str, Any]) -> None:
         upgrades = tuple(
-            Upgrade(u["deployment_id"], u["package"], parse_version(u["version"]))
+            Upgrade(u["deployment_id"], *_load_package_version(u))
             for u in doc["upgrades"]
         )
         self.plans[doc["day"]] = Plan(doc["day"], doc["slots"], upgrades)
@@ -216,6 +232,7 @@ _LOADERS = {
     "team": State._load_team,
     "token": State._load_token,
     "deployment": State._load_deployment,
+    "freeze": State._load_freeze,
     "release": State._load_release,
     "advisory": State._load_advisory,
     "exposure": State._load_exposure,
@@ -224,7 +241,24 @@ _LOADERS = {
 }
 
 
+def _load_package(doc: dict[str, Any]) -> PackageId:
+    return PackageId(doc["ecosystem"], doc["package"])
+
+
+def _load_package_version(doc: dict[str, Any]) -> tuple[PackageId, Version]:
+    package = _load_package(doc)
+    return package, parse_version(package.ecosystem, doc["version"])
+
+
+def _load_bound(package: PackageId, text: str | None) -> Version | None:
+    return None if text is None else parse_version(package.ecosystem, text)
+
+
 # Records
+
+
+def _package_version_doc(package: PackageId, version: Version) -> dict[str, str]:
+    return {"ecosystem": package.ecosystem, "package": package.name, "version": version.text}
 
 
 def clock_record(day: int) -> Record:
@@ -247,10 +281,25 @@ def deployment_record(deployment: Deployment) -> Record:
         "team_id": deployment.team_id,
         "criticality": deployment.criticality,
         "windows": list(deployment.windows),
-        "packages": {name: format_version(v) for name, v in deployment.packages.items()},
+        "packages": [_package_version_doc(p, v) for p, v in deployment.packages.items()],
         "last_scan_day": deployment.last_scan_day,
     }
     return Record("deployment", deployment.deployment_id, doc)
+
+
+def freeze_record(freeze: Freeze, number: int) -> Record:
+    """``number`` tells the deployment's freezes apart."""
+    doc = {"deployment_id": freeze.deployment_id, "first": freeze.first, "last": freeze.last}
+    return Record("freeze", f"{freeze.deployment_id}/{number}", doc)
+
+
+def release_record(release: Release) -> Record:
+    doc = {
+        **_package_version_doc(release.package, release.version),
+        "day": release.day,
+        "yanked_day": release.yanked_day,
+    }
+    return Record("release", "/".join((*release.package, release.version.text)), doc)
 
 
 def exposure_record(exposure: Exposure) -> Record:

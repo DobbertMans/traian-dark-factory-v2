@@ -5,6 +5,7 @@ ALLOWED = [
     ("POST", "/tokens", {"ops"}), ("POST", "/releases", {"feed"}), ("POST", "/advisories", {"feed"}),
     ("POST", "/advisories/A/exploited", {"feed"}), ("POST", "/deployments/d1/scans", {"scanner"}),
     ("POST", "/deployments/d1/changes", {"ops"}), ("POST", "/plans", {"ops"}),
+    ("POST", "/yanks", {"feed"}), ("POST", "/freezes", {"ops", "t1"}),
     ("GET", "/advisories/A", {"ops"}), ("GET", "/deployments/d1", {"ops", "t1"}),
     ("GET", "/exposures", {"ops", "t1"}), ("GET", "/summary", {"ops"}),
 ]
