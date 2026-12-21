@@ -23,3 +23,9 @@ export function ecosystemBadge(record) {
 export function packageLabel(record) {
   return el("span", { class: "package" }, ecosystemBadge(record), " ", record.package);
 }
+
+// Top-level packages that bring the vulnerable one in (stage 3).
+export function viaText(exposure) {
+  const via = exposure.via || [];
+  return via.length ? via.join(", ") : "no top-level package";
+}

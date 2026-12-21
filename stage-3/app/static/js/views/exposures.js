@@ -1,5 +1,5 @@
 import { describeError } from "../api.js";
-import { badges, idButton, packageLabel } from "../components.js";
+import { badges, idButton, packageLabel, viaText } from "../components.js";
 import { day, formulaText, ID_PATTERN, num, weigh } from "../domain.js";
 import { el, field, notice, replace, skeleton, table, whileBusy } from "../dom.js";
 import { ECOSYSTEMS } from "../versions.js";
@@ -21,10 +21,11 @@ const select = (options) => el("select", {}, options.map(([value, text]) => el("
 
 export function createExposuresView(root, ctx) {
   // All view state lives in this closure.
-  const state = { cursors: [null], page: null, deploymentId: "", ecosystem: "", limit: 50 };
+  const state = { cursors: [null], page: null, deploymentId: "", ecosystem: "", asOf: null, limit: 50 };
 
   const deploymentInput = el("input", { type: "text", spellcheck: "false", autocapitalize: "off" });
   const ecosystemSelect = select([["", "All ecosystems"], ...ECOSYSTEMS.map((name) => [name, name])]);
+  const asOfInput = el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
   const limitSelect = select([["25", "25"], ["50", "50"], ["100", "100"], ["500", "500"]]);
   limitSelect.value = String(state.limit);
   const apply = el("button", { type: "submit", class: "btn btn-primary" }, "Load exposures");
@@ -40,6 +41,7 @@ export function createExposuresView(root, ctx) {
     field("exposure-deployment", "Deployment id (optional)", deploymentInput, true),
     field("exposure-ecosystem", "Ecosystem", ecosystemSelect),
     field("exposure-limit", "Rows per page", limitSelect),
+    field("exposure-as-of", "As of day (optional)", asOfInput),
     apply);
   const refine = el("div", { class: "row" },
     field("exposure-status", "Status on this page", statusSelect),
@@ -89,7 +91,7 @@ export function createExposuresView(root, ctx) {
     const ops = session && session.role === "ops";
     const needle = searchInput.value.trim().toLowerCase();
     let rows = state.page.exposures.filter(FILTERS[statusSelect.value]).filter((e) =>
-      !needle || [e.deployment_id, e.advisory_id, e.package, e.version].some((v) => v.toLowerCase().includes(needle)));
+      !needle || [e.deployment_id, e.advisory_id, e.package, e.version, ...(e.via || [])].some((v) => v.toLowerCase().includes(needle)));
     if (SORTS[sortSelect.value]) rows = [...rows].sort(SORTS[sortSelect.value]);
 
     if (!state.page.exposures.length) {
@@ -105,12 +107,14 @@ export function createExposuresView(root, ctx) {
       { label: "Advisory", render: (e) => (ops ? idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) : e.advisory_id) },
       { label: "Package", render: packageLabel },
       { label: "Running", render: (e) => e.version },
+      { label: "Brought in by", render: viaText },
       { label: "Opened", numeric: true, render: (e) => day(e.opened_day) },
       { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
-      { label: "Status", render: (e) => badges(e, ctx.today()) },
+      { label: "Status", render: (e) => badges(e, state.asOf ?? ctx.today()) },
     ];
-    if (ops) columns.push({ label: "Weight", render: weightCell });
-    replace(result, table(`Showing ${num(rows.length)} of ${num(state.page.exposures.length)} on this page`, columns, rows));
+    // The weight explanation uses today's records, so it is not offered for the past.
+    if (ops && state.asOf === null) columns.push({ label: "Weight", render: weightCell });
+    replace(result, table(`${state.asOf === null ? "Now" : `As of the end of day ${state.asOf}`}: showing ${num(rows.length)} of ${num(state.page.exposures.length)} on this page`, columns, rows));
   }
 
   async function load() {
@@ -123,7 +127,7 @@ export function createExposuresView(root, ctx) {
       if (!result.querySelector("table")) replace(result, skeleton(5));
       result.setAttribute("aria-busy", "true");
       try {
-        const page = await session.api.exposures({ deploymentId: state.deploymentId, ecosystem: state.ecosystem, limit: state.limit, after });
+        const page = await session.api.exposures({ deploymentId: state.deploymentId, ecosystem: state.ecosystem, asOf: state.asOf, limit: state.limit, after });
         if (session.role === "ops") ctx.setToday((await session.api.summary()).day);
         if (ctx.session() !== session) return;
         state.page = page;
@@ -152,6 +156,11 @@ export function createExposuresView(root, ctx) {
       return;
     }
     deploymentInput.removeAttribute("aria-invalid");
+    if (asOfInput.validity.badInput || (asOfInput.value && !/^\d+$/.test(asOfInput.value))) {
+      replace(result, notice("The day is a whole number of 0 or more, or empty for now.", "error"));
+      return;
+    }
+    state.asOf = asOfInput.value === "" ? null : Number(asOfInput.value);
     state.deploymentId = id;
     state.ecosystem = ecosystemSelect.value;
     state.limit = Number(limitSelect.value);

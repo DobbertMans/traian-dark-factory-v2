@@ -51,6 +51,12 @@ def seed(base: str) -> None:
             "severity": severity, "likelihood": 100 * n, "day": 2,
         }, FEED)
     call(base, "/advisories/ADV-2/exploited", {"day": 12}, FEED)
+    # Stage 3: `client` requires `libz`, so libz exposures of svc-01 arrive via it.
+    call(base, "/releases", {"package": "client", "version": "1.0.0", "day": 12,
+                             "requires": [{"package": "libz", "range": {"introduced": "1.0.0", "fixed": "1.2.0"}}]}, FEED)
+    call(base, "/deployments/svc-01/scans", {"day": 12, "packages": [
+        {"package": "client", "version": "1.0.0"}, {"package": "libz", "version": "1.0.0"},
+        {"ecosystem": "wren", "package": "openssl", "version": "1.0.0"}]}, SCANNER)
 
 
 if __name__ == "__main__":
