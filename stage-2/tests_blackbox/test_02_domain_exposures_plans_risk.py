@@ -21,16 +21,29 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
         res = self.client.reset(standard_reset_payload())
         self.assertEqual(res.status, 204, f"reset failed: {res.status} {res.text}")
 
-    def _release(self, pkg: str, ver: str, day: int) -> None:
+    def _release(self, pkg: str, ver: str, day: int, ecosystem: str | None = None) -> None:
+        body: dict[str, object] = {"package": pkg, "version": ver, "day": day}
+        if ecosystem is not None:
+            body["ecosystem"] = ecosystem
         r = self.client.request(
             "POST",
             "/releases",
             token="tok-feed",
             idempotency_key=new_key(),
-            json_body={"package": pkg, "version": ver, "day": day},
+            json_body=body,
         )
-        self.assertEqual(r.status, 201, f"release {pkg} {ver} failed: {r.text}")
-        self.assertEqual(r.json(), {"release": {"package": pkg, "version": ver, "day": day}})
+        self.assertEqual(r.status, 201, f"release {ecosystem or 'plain'} {pkg} {ver} failed: {r.text}")
+        self.assertEqual(
+            r.json(),
+            {
+                "release": {
+                    "ecosystem": ecosystem or "plain",
+                    "package": pkg,
+                    "version": ver,
+                    "day": day,
+                }
+            },
+        )
 
     def _advisory(
         self,
@@ -40,20 +53,24 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
         severity: int,
         likelihood: int,
         day: int,
+        ecosystem: str | None = None,
     ) -> None:
+        body: dict[str, object] = {
+            "advisory_id": adv_id,
+            "package": pkg,
+            "ranges": ranges,
+            "severity": severity,
+            "likelihood": likelihood,
+            "day": day,
+        }
+        if ecosystem is not None:
+            body["ecosystem"] = ecosystem
         r = self.client.request(
             "POST",
             "/advisories",
             token="tok-feed",
             idempotency_key=new_key(),
-            json_body={
-                "advisory_id": adv_id,
-                "package": pkg,
-                "ranges": ranges,
-                "severity": severity,
-                "likelihood": likelihood,
-                "day": day,
-            },
+            json_body=body,
         )
         self.assertEqual(r.status, 201, f"advisory {adv_id} failed: {r.text}")
         self.assertEqual(
@@ -61,6 +78,7 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
             {
                 "advisory": {
                     "advisory_id": adv_id,
+                    "ecosystem": ecosystem or "plain",
                     "package": pkg,
                     "ranges": ranges,
                     "severity": severity,
@@ -190,7 +208,10 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
         )
         self.assertEqual(
             dep["packages"],
-            [{"package": "alpha", "version": "2.0.0"}, {"package": "zeta", "version": "1.0.0"}],
+            [
+                {"ecosystem": "plain", "package": "alpha", "version": "2.0.0"},
+                {"ecosystem": "plain", "package": "zeta", "version": "1.0.0"},
+            ],
         )
         self.assertEqual(dep["last_scan_day"], 1)
 
@@ -481,7 +502,8 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
 
         self.assertLessEqual(len(upgrades), 10)
         for u in upgrades:
-            dep_id, pkg, ver = u["deployment_id"], u["package"], u["version"]
+            dep_id, eco, pkg, ver = u["deployment_id"], u["ecosystem"], u["package"], u["version"]
+            self.assertEqual(eco, "plain")
             pair = (dep_id, pkg)
             self.assertIn(dep_id, in_window_day7)
             self.assertIn(pkg, running_day7[dep_id])

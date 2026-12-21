@@ -23,9 +23,12 @@ class TestContractAuthValidation(unittest.TestCase):
         res = self.client.reset(standard_reset_payload())
         self.assertEqual(res.status, 204, f"reset failed: {res.status} {res.text}")
 
-    def test_health_unauthenticated(self) -> None:
+    def test_health_and_dashboard_unauthenticated(self) -> None:
         res = self.client.request("GET", "/health")
         self.assertEqual(res.status, 200, res.text)
+        dash = self.client.request("GET", "/dashboard")
+        self.assertEqual(dash.status, 200, dash.text)
+        self.assertIn("text/html", dash.headers.get("content-type", "").lower())
 
     def test_reset_validation_and_rollback(self) -> None:
         # Establish some state before attempting invalid resets
@@ -172,6 +175,8 @@ class TestContractAuthValidation(unittest.TestCase):
             ("POST", "/deployments/d1/changes", {"day": 0, "criticality": 4}),
             ("POST", "/tokens", {"team_id": "t1", "token": "new-t1", "day": 0}),
             ("POST", "/plans", {"day": 0, "slots": 1}),
+            ("POST", "/yanks", {"package": "libz", "version": "1.0.0", "day": 0}),
+            ("POST", "/freezes", {"deployment_id": "d1", "from": 0, "until": 0, "day": 0}),
         ]
         bad_auth_headers = [
             {},
@@ -219,7 +224,8 @@ class TestContractAuthValidation(unittest.TestCase):
             ("tok-feed", "POST", "/deployments/d1/changes", {"day": 0, "criticality": 2}),
             ("tok-feed", "POST", "/tokens", {"team_id": "t1", "token": "x1", "day": 0}),
             ("tok-feed", "POST", "/plans", {"day": 0, "slots": 1}),
-            # scanner cannot read or publish or plan or change or tokens
+            ("tok-feed", "POST", "/freezes", {"deployment_id": "d1", "from": 0, "until": 0, "day": 0}),
+            # scanner cannot read or publish or plan or change or tokens or yank or freeze
             ("tok-scanner", "GET", "/summary", None),
             ("tok-scanner", "GET", "/exposures", None),
             ("tok-scanner", "GET", "/deployments/d1", None),
@@ -242,7 +248,9 @@ class TestContractAuthValidation(unittest.TestCase):
             ("tok-scanner", "POST", "/deployments/d1/changes", {"day": 0, "criticality": 2}),
             ("tok-scanner", "POST", "/tokens", {"team_id": "t1", "token": "x2", "day": 0}),
             ("tok-scanner", "POST", "/plans", {"day": 0, "slots": 1}),
-            # team cannot mutate anything or read summary/advisories
+            ("tok-scanner", "POST", "/yanks", {"package": "libz", "version": "1.0.0", "day": 0}),
+            ("tok-scanner", "POST", "/freezes", {"deployment_id": "d1", "from": 0, "until": 0, "day": 0}),
+            # team cannot mutate anything except freezing own deployments, or read summary/advisories
             ("tok-t1", "GET", "/summary", None),
             ("tok-t1", "GET", "/advisories/A1", None),
             ("tok-t1", "POST", "/releases", {"package": "libz", "version": "1.0.0", "day": 0}),
@@ -251,7 +259,8 @@ class TestContractAuthValidation(unittest.TestCase):
             ("tok-t1", "POST", "/deployments/d1/changes", {"day": 0, "criticality": 2}),
             ("tok-t1", "POST", "/tokens", {"team_id": "t1", "token": "x3", "day": 0}),
             ("tok-t1", "POST", "/plans", {"day": 0, "slots": 1}),
-            # ops cannot publish releases/advisories/exploited or report scans
+            ("tok-t1", "POST", "/yanks", {"package": "libz", "version": "1.0.0", "day": 0}),
+            # ops cannot publish releases/advisories/exploited/yanks or report scans
             ("tok-ops", "POST", "/releases", {"package": "libz", "version": "1.0.0", "day": 0}),
             (
                 "tok-ops",
@@ -268,6 +277,7 @@ class TestContractAuthValidation(unittest.TestCase):
             ),
             ("tok-ops", "POST", "/advisories/A1/exploited", {"day": 0}),
             ("tok-ops", "POST", "/deployments/d1/scans", {"day": 0, "packages": []}),
+            ("tok-ops", "POST", "/yanks", {"package": "libz", "version": "1.0.0", "day": 0}),
         ]
         for tok, method, path, body in forbidden_cases:
             res = self.client.request(
@@ -284,6 +294,14 @@ class TestContractAuthValidation(unittest.TestCase):
         assert_error(self, cross_dep, 404, "not_found")
         cross_exp = self.client.request("GET", "/exposures", token="tok-t1", query={"deployment_id": "d3"})
         assert_error(self, cross_exp, 404, "not_found")
+        cross_frz = self.client.request(
+            "POST",
+            "/freezes",
+            token="tok-t1",
+            idempotency_key=new_key(),
+            json_body={"deployment_id": "d3", "from": 0, "until": 0, "day": 0},
+        )
+        assert_error(self, cross_frz, 404, "not_found")
 
     def test_token_rotation_and_validation(self) -> None:
         # Invalid POST /tokens bodies -> 422
