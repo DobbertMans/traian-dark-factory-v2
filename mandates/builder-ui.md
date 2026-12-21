@@ -1,7 +1,7 @@
 # builder-ui
 
 Harness: Claude Code
-Model: claude-sonnet-5-5
+Model: claude-sonnet-5-6
 Effort: high
 Provider: Anthropic Claude Pro
 
