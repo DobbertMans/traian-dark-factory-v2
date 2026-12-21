@@ -1,4 +1,4 @@
-"""Browser verification of the /ui console against a running scratch instance.
+"""Browser verification of /dashboard and the console views against a running scratch instance.
 
 Usage: python verify_ui.py http://127.0.0.1:8000 [screenshot-dir]
 Requires Playwright with Chromium on the host (not part of the service image).
@@ -6,14 +6,43 @@ The run replaces all service state (see seed.py).
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
+import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
 
-from seed import OPS, TEAM, seed
+from seed import FEED, OPS, TEAM, call, seed
 
 WIDTHS = {"mobile": (375, 812), "tablet": (768, 1024), "desktop": (1440, 900)}
+
+
+def get(base: str, path: str) -> dict:
+    request = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {OPS}"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
+def check_dashboard(page, base: str, problems: list[str], ecosystem: str = "") -> None:
+    """Every required value equals what the API says."""
+    summary = get(base, "/summary")
+    for testid, key in (("day", "day"), ("open-exposures", "open_exposures"), ("overdue", "overdue"),
+                        ("exploited-open", "exploited_open"), ("risk", "risk")):
+        expect(page.get_by_test_id(f"summary-{testid}")).to_have_text(str(summary[key]))
+    query = f"&ecosystem={ecosystem}" if ecosystem else ""
+    wanted = get(base, f"/exposures?limit=50{query}")["exposures"]
+    rows = page.get_by_test_id("exposures").locator(":scope > *")
+    expect(rows).to_have_count(len(wanted))
+    ids = rows.evaluate_all("nodes => nodes.map(n => n.dataset.testid)")
+    if ids != [f"exposure-{e['deployment_id']}/{e['advisory_id']}" for e in wanted]:
+        problems.append(f"dashboard rows differ from API order for '{ecosystem}'")
+    for e in wanted[:5] + wanted[-3:]:
+        prefix = f"exposure-{e['deployment_id']}/{e['advisory_id']}"
+        state = "exploited" if e["exploited"] else "overdue" if e["overdue"] else "open"
+        for suffix, text in (("package", f"{e['ecosystem']} {e['package']}"), ("version", e["version"]),
+                             ("due", str(e["fix_by"])), ("state", state)):
+            expect(page.get_by_test_id(f"{prefix}-{suffix}")).to_have_text(text, use_inner_text=True)
 
 
 def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
@@ -52,18 +81,59 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         def tab(name: str) -> None:
             page.locator(".tabs").get_by_role("link", name=name, exact=True).click()
 
-        page.goto(base + "/ui")
-        expect(page.get_by_label("Bearer token")).to_be_visible()
-        expect(page.get_by_label("Sign in as")).to_be_visible()
-        expect(page.locator(".notice.error")).to_have_count(0)
+        fleet = page.locator("[data-testid^='summary-'], [data-testid^='exposure-']")
+        token = page.get_by_test_id("dashboard-token")
+        open_button = page.get_by_test_id("dashboard-open")
+        refresh = page.get_by_test_id("dashboard-refresh")
+        error = page.get_by_test_id("dashboard-error")
+        select = page.get_by_test_id("exposures-ecosystem")
+
+        page.goto(base + "/dashboard")
+        for locator in (token, open_button, refresh, select, page.get_by_test_id("exposures")):
+            expect(locator).to_be_visible()
+        expect(token).to_have_attribute("type", "text")
+        values = select.locator("option").evaluate_all("o => o.map(x => x.value)")
+        if values != ["", "plain", "wren", "heron", "crane"]:
+            problems.append(f"ecosystem options: {values}")
+        expect(fleet).to_have_count(0)
+        expect(error).to_be_hidden()
+        select.select_option("heron")
+        expect(error).to_be_hidden()
+        select.select_option("")
         expect(page.locator("#health")).to_contain_text("Service ready")
         shot("01-initial")
 
-        page.get_by_label("Bearer token").fill(OPS)
-        page.get_by_role("button", name="Connect", exact=True).click()
-        expect(page.locator("#summary-stats")).to_be_visible()
-        expect(page.locator("#view-overview table")).to_be_visible()
-        shot("02-overview")
+        expected_status.update({401, 403})
+        for bad in ("wrong-token", TEAM):
+            token.fill(bad)
+            open_button.click()
+            expect(error).to_be_visible()
+            expect(error).not_to_be_empty()
+            expect(fleet).to_have_count(0)
+        shot("02-refused")
+        expected_status.difference_update({401, 403})
+
+        token.fill(OPS)
+        open_button.click()
+        expect(page.get_by_test_id("summary-risk")).to_be_visible()
+        expect(error).to_be_hidden()
+        check_dashboard(page, base, problems)
+        shot("03-dashboard")
+
+        select.select_option("heron")
+        check_dashboard(page, base, problems, "heron")
+        call(base, "/advisories/ADV-3/exploited", {"day": 13}, FEED)
+        refresh.click()
+        expect(page.get_by_test_id("summary-day")).to_have_text("13")
+        expect(select).to_have_value("heron")
+        check_dashboard(page, base, problems, "heron")
+        shot("04-dashboard-heron")
+        select.select_option("")
+        check_dashboard(page, base, problems)
+
+        tab("Insights")
+        expect(page.locator("#view-insights table")).to_be_visible()
+        shot("05-insights")
 
         tab("Exposures")
         rows = page.locator("#view-exposures tbody tr")
@@ -73,11 +143,12 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         expect(rows.first).to_be_visible()
         page.get_by_role("button", name="Previous page").click()
         expect(rows).to_have_count(50)
-        page.get_by_label("Status on this page").select_option("exploited")
-        expect(rows.first).to_contain_text("Exploited")
+        page.locator("#exposure-ecosystem").select_option("crane")
+        page.get_by_role("button", name="Load exposures").click()
+        expect(rows.first).to_contain_text("crane")
         page.get_by_role("button", name="Explain weight").first.click()
         expect(page.locator("#view-exposures")).to_contain_text("Weight on day")
-        shot("03-exposures")
+        shot("06-exposure-browser")
 
         tab("Deployments")
         shot("04-deployments-idle")
@@ -93,7 +164,7 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         shot("06-advisory")
 
         tab("Plans")
-        page.get_by_label("Day", exact=True).fill("14")
+        page.locator("#plan-day").fill("14")
         page.get_by_label("Upgrade slots").fill("6")
         keys: list[str] = []
 
@@ -134,23 +205,55 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         expect(page.locator("#view-deployments .notice.error")).to_be_visible()
         shot("09-not-found")
 
+        tab("Deployments")
+        page.locator("#deployment-id").fill("svc-02")
+        page.get_by_role("button", name="Show deployment").click()
+        page.get_by_label("Frozen from day").fill("20")
+        page.get_by_label("Frozen until day").fill("25")
+        page.get_by_role("button", name="Freeze deployment").click()
+        expect(page.locator("#view-deployments .notice.success")).to_contain_text("frozen from day 20")
+        shot("10-freeze")
+
         page.get_by_role("button", name="Disconnect").click()
-        page.get_by_label("Sign in as").select_option("team")
-        page.get_by_label("Bearer token").fill(TEAM)
-        page.get_by_role("button", name="Connect", exact=True).click()
+        expect(fleet).to_have_count(0)
+        token.fill(TEAM)
+        page.get_by_role("button", name="Use as team token").click()
         expect(page.locator("#connect-status")).to_contain_text("team")
-        tab("Exposures")
         expect(rows.first).to_be_visible()
-        shot("10-team-exposures")
+        expect(fleet).to_have_count(0)
+        shot("11-team-exposures")
         tab("Plans")
         expect(page.get_by_role("button", name="Create plan")).to_be_disabled()
-        shot("11-team-plans")
+        shot("12-team-plans")
 
+        token.fill(FEED)
+        page.get_by_role("button", name="Use as feed token").click()
+        page.get_by_label("Ecosystem", exact=True).last.wait_for()
+        page.locator("#yank-ecosystem").select_option("heron")
+        page.locator("#yank-package").fill("libz")
+        page.locator("#yank-version").fill("2.1.0")
+        page.locator("#yank-day").fill("14")
+        page.get_by_role("button", name="Yank release").click()
+        expect(page.locator("#view-releases .notice.success")).to_contain_text("Yanked heron libz 2.1.0")
+        shot("13-yank")
+
+        # A token that stops being the ops token: Refresh must drop the fleet.
+        tab("Dashboard")
+        token.fill(OPS)
+        open_button.click()
+        expect(page.get_by_test_id("summary-risk")).to_be_visible()
+        call(base, "/_test/reset", {"teams": [], "deployments": [], "feed_token": "f2",
+                                    "scanner_token": "s2", "ops_token": "o2"})
         expected_status.add(401)
-        page.get_by_label("Bearer token").fill("wrong-token")
-        page.get_by_role("button", name="Connect", exact=True).click()
-        expect(page.locator("#connect-status")).to_contain_text("not accepted")
-        shot("12-bad-token")
+        refresh.click()
+        expect(error).to_be_visible()
+        expect(fleet).to_have_count(0)
+        shot("14-token-revoked")
+        token.fill("o2")
+        open_button.click()
+        expect(page.get_by_test_id("summary-risk")).to_have_text("0")
+        expect(error).to_be_hidden()
+        shot("15-empty-fleet")
         browser.close()
     return [f"[{label}/{scheme}] {p}" for p in problems]
 
