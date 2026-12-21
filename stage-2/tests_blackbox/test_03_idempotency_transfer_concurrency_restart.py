@@ -304,7 +304,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "/releases",
                 token="tok-feed",
                 idempotency_key=new_key(),
-                json_body={"ecosystem": "heron", "package": "hpkg", "version": "1.0", "day": 1},
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "1.0", "day": 6},
             ).status,
             201,
         )
@@ -314,7 +314,17 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "/releases",
                 token="tok-feed",
                 idempotency_key=new_key(),
-                json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0", "day": 1},
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0", "day": 6},
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/releases",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "3.0", "day": 6},
             ).status,
             201,
         )
@@ -324,7 +334,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "/yanks",
                 token="tok-feed",
                 idempotency_key=new_key(),
-                json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0", "day": 2},
+                json_body={"ecosystem": "heron", "package": "hpkg", "version": "2.0", "day": 6},
             ).status,
             200,
         )
@@ -332,7 +342,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             self.client.request(
                 "POST",
                 "/freezes",
-                token="tok-t1",
+                token="tok-t1-rot",
                 idempotency_key=new_key(),
                 json_body={"deployment_id": "d2", "from": 8, "until": 10, "day": 6},
             ).status,

@@ -394,7 +394,7 @@ class TestStage2EcosystemsYanksFreezesDashboard(unittest.TestCase):
         )
 
         # crane ordering & equivalence
-        crane_chain = ["1.0~", "1.0~rc1", "1.0", "1.0A", "1.0a", "1.0.0", "1.0.1", "1.0+dfsg", "1.2-0~1", "1.2", "1.2-a", "1.10-1", "1:0.1"]
+        crane_chain = ["1.0~~", "1.0~", "1.0~rc1", "1.0", "1.0A", "1.0a", "1.0.0", "1.0.1", "1.0+dfsg", "1.2-0~1", "1.2", "1.2-a", "1.10-1", "1:0.1"]
         for i in range(len(crane_chain) - 1):
             self.assertEqual(compare_versions("crane", crane_chain[i], crane_chain[i + 1]), -1)
         for v in crane_chain:
