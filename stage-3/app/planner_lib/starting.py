@@ -9,6 +9,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections.abc import Iterator, Mapping
 from functools import cached_property
+from heapq import heappop, heappush
 from typing import Any, NamedTuple
 
 from app.domain import (
@@ -31,16 +32,23 @@ def starting_plan(snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade
     upgrade closes any, add the smallest set for the first exposure one closes, and go on."""
     catalogue, budget = _Catalogue(snapshot), _Budget(slots)
     exposed = _ranked_exposures(snapshot, catalogue, day)
-    walk = exposed
+    ranks: dict[_Target, list[int]] = {}
+    for rank, exposure in enumerate(exposed):
+        ranks.setdefault(exposure.target, []).append(rank)
+
+    # What was not possible for a deployment only becomes possible when the plan changes that
+    # deployment, as the others can only take slots away. So only those are looked at again.
+    walk = list(range(len(exposed)))
+    without_single = walk.copy()
     while walk:
-        changed = [exposure.target for exposure in walk if _add_single(exposure, budget)]
-        changed = changed or _add_smallest_set(exposed, budget)
-        # The other deployments have not changed and can only have lost slots, so what was not
-        # possible for them still is not.
-        walk = [exposure for exposure in exposed if exposure.target in changed]
+        changed = {exposed[rank].target for rank in walk if _add_single(exposed[rank], budget)}
+        changed = changed or _add_smallest_set(exposed, without_single, budget)
+        walk = sorted(rank for target in changed for rank in ranks[target])
+        for rank in walk:
+            heappush(without_single, rank)
     return [
         Upgrade(target.deployment_id, package, snapshot.releases[package][number])
-        for target in dict.fromkeys(exposure.target for exposure in exposed)
+        for target in ranks
         for package, number in target.moves.items()
     ]
 
@@ -54,6 +62,7 @@ class _Exposed(NamedTuple):
 
 
 def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) -> list[_Exposed]:
+    """The exposures some version closes, heaviest first."""
     ranked = []
     for deployment in snapshot.deployments.values():
         if not deployment.exposures or not deployment.can_upgrade_on(day):
@@ -63,8 +72,9 @@ def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) 
             advisory = snapshot.advisories[exposure.advisory_id]
             weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
             closing = target.newer(advisory.package) & ~catalogue.affected(advisory)
-            rank = (-weight, deployment.deployment_id, advisory.advisory_id)
-            ranked.append((rank, _Exposed(target, advisory.package, closing)))
+            if closing:
+                rank = (-weight, deployment.deployment_id, advisory.advisory_id)
+                ranked.append((rank, _Exposed(target, advisory.package, closing)))
     ranked.sort(key=lambda entry: entry[0])
     return [exposed for _, exposed in ranked]
 
@@ -72,7 +82,7 @@ def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) 
 def _add_single(exposure: _Exposed, budget: _Budget) -> bool:
     """Add the oldest fix that is allowed without any other upgrade, if there is one."""
     target, package, closing = exposure
-    if package in target.moves or not closing:
+    if package in target.moves:
         return False
     fits = budget.affordable(package, closing & target.movable_alone(package))
     if fits:
@@ -80,14 +90,16 @@ def _add_single(exposure: _Exposed, budget: _Budget) -> bool:
     return bool(fits)
 
 
-def _add_smallest_set(exposed: list[_Exposed], budget: _Budget) -> list[_Target]:
-    """Add the smallest set for the first exposure that has one; the deployments it changed."""
-    for exposure in exposed:
-        moves = exposure.target.smallest_set(exposure.package, exposure.closing, budget)
+def _add_smallest_set(exposed: list[_Exposed], ranks: list[int], budget: _Budget) -> set[_Target]:
+    """Add the smallest set for the first exposure that has one; the deployments it changed.
+    ``ranks`` is a heap, and loses the exposures up to that one."""
+    while ranks:
+        target, package, closing = exposed[heappop(ranks)]
+        moves = target.smallest_set(package, closing, budget)
         if moves:
-            exposure.target.add(moves, budget)
-            return [exposure.target]
-    return []
+            target.add(moves, budget)
+            return {target}
+    return set()
 
 
 def _numbers(versions: int) -> Iterator[int]:
@@ -107,6 +119,7 @@ class _Catalogue:
         self._installable: dict[PackageId, int] = {}
         self._affected: dict[str, int] = {}
         self._needs: dict[tuple[PackageId, int], Needs] = {}
+        self._ever_needed: dict[PackageId, frozenset[PackageId]] = {}
 
     def number(self, package: PackageId, key: tuple[Any, ...]) -> int:
         """How many releases of the package are older than the version with this key."""
@@ -142,6 +155,15 @@ class _Catalogue:
             needs = {r.package: self._inside(r.package, r.range) for r in requires}
             self._needs[package, number] = needs
         return needs
+
+    def ever_needed(self, package: PackageId) -> frozenset[PackageId]:
+        """The packages required by any version of the package."""
+        needed = self._ever_needed.get(package)
+        if needed is None:
+            numbers = range(len(self._snapshot.releases[package]))
+            needed = frozenset(other for number in numbers for other in self.needs(package, number))
+            self._ever_needed[package] = needed
+        return needed
 
     def _inside(self, package: PackageId, versions: Range) -> int:
         inside = -1  # every version
@@ -183,6 +205,7 @@ class _Target:
             package: catalogue.number(package, version.key)
             for package, version in deployment.packages.items()
         }
+        self.size = len(self._running)
         self._alone: dict[PackageId, int] = {}  # answers of movable_alone, until something is added
         self._without_set: dict[PackageId, int] = {}  # closing versions no set reaches, likewise
 
@@ -201,11 +224,8 @@ class _Target:
         """The versions the package can move to without any other upgrade added."""
         versions = self._alone.get(package)
         if versions is None:
-            versions = sum(
-                1 << number
-                for number in _numbers(self.newer(package))
-                if self.also_moving(package, number, self.moves) == frozenset()
-            )
+            options = self.options(package, self.newer(package), self.moves)
+            versions = sum(1 << number for number, also in options if not also)
             self._alone[package] = versions
         return versions
 
@@ -215,29 +235,48 @@ class _Target:
         closing &= ~self._without_set.get(package, 0)
         if package in self.moves or not closing:
             return None
-        found = _SetSearch(self, budget).run(package, closing)
+        found = _SetSearch(self, budget, package, closing).run()
         if found is None:
             self._without_set[package] = self._without_set.get(package, 0) | closing
         return found
 
-    def also_moving(
+    def options(
+        self, package: PackageId, versions: int, moves: Mapping[PackageId, int]
+    ) -> Iterator[tuple[int, frozenset[PackageId]]]:
+        """Which of ``versions`` the package can move to on top of ``moves``, oldest first, each
+        with the packages that must then move as well."""
+        for client, number in moves.items():
+            versions &= self._catalogue.needs(client, number).get(package, -1)
+        clients = [c for c in self._clients.get(package, ()) if c[0] not in moves]
+        for number in _numbers(versions):
+            needed = self._needed_moves(package, number, moves)
+            if needed is not None:
+                outdated = (client for client, allowed in clients if not allowed >> number & 1)
+                yield number, needed.union(outdated)
+
+    def _needed_moves(
         self, package: PackageId, number: int, moves: Mapping[PackageId, int]
     ) -> frozenset[PackageId] | None:
-        """The packages that must move as well when, on top of ``moves``, the package moves to
-        this version; None if it cannot."""
-        also = set()
+        """The packages that must move for this version's requirements; None if they cannot hold."""
+        waiting = []
         for needed, satisfying in self._catalogue.needs(package, number).items():
             if needed not in self._running:
                 return None
             if not satisfying >> moves.get(needed, self._running[needed]) & 1:
-                also.add(needed)
-        for client, satisfying in self._clients.get(package, ()):
-            if client not in moves and not satisfying >> number & 1:
-                also.add(client)
-        for client, client_number in moves.items():
-            if not self._catalogue.needs(client, client_number).get(package, -1) >> number & 1:
-                also.add(client)
-        return None if any(other in moves for other in also) else frozenset(also)
+                if needed in moves:
+                    return None
+                waiting.append(needed)
+        return frozenset(waiting)
+
+    @cached_property
+    def neighbours(self) -> dict[PackageId, set[PackageId]]:
+        """For each package, the others any version of which it requires or is required by."""
+        neighbours: dict[PackageId, set[PackageId]] = {package: set() for package in self._running}
+        for client in self._running:
+            for needed in self._catalogue.ever_needed(client) & self._running.keys():
+                neighbours[client].add(needed)
+                neighbours[needed].add(client)
+        return neighbours
 
     @cached_property
     def _clients(self) -> dict[PackageId, list[tuple[PackageId, int]]]:
@@ -250,52 +289,70 @@ class _Target:
 
 
 class _SetSearch:
-    """Looks through every set that can work, smallest completions first.
+    """Finds the smallest set that moves one package to one of the versions that are wanted.
 
     Once a package's new version is fixed, a requirement it breaks can only be mended by moving
     the package at its other end. So the search moves the packages that must move, one at a
-    time, trying each version, until none is left. A branch ends when it cannot stay within the
-    slots or cannot become smaller than the smallest set found.
+    time, trying each version, until none is left. How that goes on depends only on which
+    packages wait, the slots left and the fixed versions the packages not yet moved can still
+    conflict with, so the answer is remembered for each such situation.
     """
 
-    def __init__(self, target: _Target, budget: _Budget) -> None:
+    def __init__(self, target: _Target, budget: _Budget, package: PackageId, closing: int) -> None:
         self._target = target
         self._budget = budget
-        self._smallest: Moves | None = None
+        self._package = package
+        self._closing = closing
+        self._known: dict[tuple[object, ...], Moves | None] = {}
 
-    def run(self, package: PackageId, closing: int) -> Moves | None:
-        self._extend({}, frozenset({package}), spent=0, closing={package: closing})
-        return self._smallest
+    def run(self) -> Moves | None:
+        return self._completion({}, frozenset({self._package}), spent=0)
 
-    def _extend(
-        self, added: Moves, waiting: frozenset[PackageId], spent: int, closing: Mapping[PackageId, int]
-    ) -> None:
+    def _completion(self, added: Moves, waiting: frozenset[PackageId], spent: int) -> Moves | None:
+        """The fewest upgrades that complete the set, or None if nothing does."""
         if not waiting:
-            self._smallest = added
-            return
+            return {}
+        slots_left = self._budget.free - spent
+        if slots_left >= self._target.size - len(added):
+            slots_left = self._target.size  # enough for whatever follows, so no matter how many
+        situation = (waiting, slots_left, self._still_in_play(added))
+        if situation not in self._known:
+            self._known[situation] = self._shortest(added, waiting, spent)
+        return self._known[situation]
+
+    def _shortest(self, added: Moves, waiting: frozenset[PackageId], spent: int) -> Moves | None:
         moves = {**self._target.moves, **added}
         choices = []
         for package in waiting:
-            options = self._options(package, moves, spent, closing)
+            options = self._options(package, moves, spent)
             if not options:
-                return
+                return None
             choices.append((len(options), package, options))
         _, package, options = min(choices)
-        for also, number in options:
+        shortest = None
+        for number, also in options:
             still_waiting = (waiting - {package}) | also
-            if self._smallest is None or len(added) + 1 + len(still_waiting) < len(self._smallest):
-                cost = self._budget.cost(package, number)
-                self._extend({**added, package: number}, still_waiting, spent + cost, closing)
+            if shortest is not None and len(still_waiting) + 1 >= len(shortest):
+                continue
+            cost = self._budget.cost(package, number)
+            rest = self._completion({**added, package: number}, still_waiting, spent + cost)
+            if rest is not None and (shortest is None or len(rest) + 1 < len(shortest)):
+                shortest = {package: number, **rest}
+        return shortest
+
+    def _still_in_play(self, added: Moves) -> frozenset[tuple[PackageId, int]]:
+        neighbours = self._target.neighbours
+        return frozenset(
+            (package, number) for package, number in added.items()
+            if not neighbours[package] <= added.keys()
+        )
 
     def _options(
-        self, package: PackageId, moves: Moves, spent: int, closing: Mapping[PackageId, int]
-    ) -> list[tuple[frozenset[PackageId], int]]:
+        self, package: PackageId, moves: Moves, spent: int
+    ) -> list[tuple[int, frozenset[PackageId]]]:
         """The versions the package can move to, each with what must then move too; those that
         need the fewest others first."""
-        versions = closing.get(package) or self._target.newer(package)
-        options = []
-        for number in _numbers(self._budget.affordable(package, versions, spent)):
-            also = self._target.also_moving(package, number, moves)
-            if also is not None:
-                options.append((also, number))
-        return sorted(options, key=lambda option: (len(option[0]), option[1]))
+        versions = self._closing if package == self._package else self._target.newer(package)
+        affordable = self._budget.affordable(package, versions, spent)
+        options = self._target.options(package, affordable, moves)
+        return sorted(options, key=lambda option: (len(option[1]), option[0]))

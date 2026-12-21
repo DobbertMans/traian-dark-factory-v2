@@ -1,6 +1,7 @@
 """The starting policy's own choices, tested directly so that `test_plans.py` fits any policy."""
 import itertools
 import random
+import time
 from dataclasses import replace
 
 import pytest
@@ -71,7 +72,8 @@ def test_oldest_fix_of_the_heaviest_exposure_first():
 
 
 def test_yanked_releases_are_passed_over():
-    snapshot = fleet({**LIBZ, ("libz", "1.1"): None}, {"d1": (1, {"libz": "1.0"})}, {"A": ("libz", None, "1.1")})
+    releases = {**LIBZ, ("libz", "1.1"): None}
+    snapshot = fleet(releases, {"d1": (1, {"libz": "1.0"})}, {"A": ("libz", None, "1.1")})
     assert plan(snapshot, 1) == [("d1", "libz", "2.0")]
 
 
@@ -115,8 +117,9 @@ def random_fleet(rng):
 
     releases = {}
     for name, text in itertools.product(NAMES, TEXTS):
-        needed = rng.sample([n for n in (*NAMES, "e") if n != name], rng.choice((0, 1, 1, 2)))
-        releases[name, text] = None if rng.random() < 0.1 else {n: bounds() for n in needed if n != "e" or rng.random() < 0.2}
+        others = [n for n in NAMES if n != name] + ["e"] * (rng.random() < 0.2)  # no one runs e
+        needed = rng.sample(others, rng.choice((0, 1, 1, 2)))
+        releases[name, text] = None if rng.random() < 0.1 else {n: bounds() for n in needed}
     deployments = {
         f"d{n}": (rng.randint(1, 5), {name: rng.choice(TEXTS[:2]) for name in rng.sample(NAMES, 4 - n % 2)})
         for n in range(3)
@@ -177,3 +180,18 @@ def test_the_first_set_is_the_smallest(seed):
             sizes = [len(s) for s in possible_sets(snapshot, only, []) if closes(snapshot, only, s)]
             planned = starting_plan(replace(snapshot, deployments={"d": only}), 0, 9)
             assert len(planned) == min(sizes, default=0)
+
+
+def test_a_long_chain_is_solved_quickly():
+    """Neighbours stay within one minor version of each other, so moving p15 by ten versions
+    moves nine packages on either side of it as well."""
+    names = [f"p{n:02}" for n in range(30)]
+    releases = {
+        (name, f"1.{minor}"): {names[n - 1]: (f"1.{max(minor - 1, 0)}", f"1.{minor + 2}")} if n else {}
+        for n, name in enumerate(names) for minor in range(30)
+    }
+    snapshot = fleet(releases, {"d1": (1, dict.fromkeys(names, "1.0"))}, {"A": ("p15", None, "1.10")})
+    started = time.perf_counter()
+    assert starting_plan(snapshot, 0, 18) == []
+    assert len(starting_plan(snapshot, 0, 19)) == 19
+    assert time.perf_counter() - started < 1
