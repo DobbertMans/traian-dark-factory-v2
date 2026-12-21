@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from dataclasses import dataclass
+from itertools import accumulate
 
 from app.domain import (EXPLOITED_FACTOR as EXPLOITED, OVERDUE_FACTOR as OVERDUE,
                         UNSHARED_ECOSYSTEM, Advisory, FleetSnapshot, Upgrade)
@@ -161,18 +162,28 @@ def _package_options(package: Package, deployments: list, day: int, params: Para
     installable = [i for i in range(n) if i not in package.gone]
     moves: dict[int, tuple] = {}    # current -> (target, closed advisories, cost, harmless)
 
-    def move(current: int) -> tuple:
-        held = [(a, spans, next(hi for lo, hi in spans if lo <= current < hi))
-                for a, spans in package.advisories if covers(spans, current)]
-        target = best[current + 1]
+    def closing(current: int, held: list) -> list[int]:
+        """The installable releases after `current` that at least one held advisory spares."""
+        change = [0] * (n + 1)
+        for _, spans in held:
+            for lo, hi in spans:
+                change[lo] += 1
+                change[hi] -= 1
+        covering = list(accumulate(change))
         later = installable[bisect_left(installable, current + 1):]
-        closable = [h for h in held if later and later[-1] >= h[2]]
-        if closable and all(covers(h[1], target) for h in closable):
-            # The cheapest release closes nothing: take the cheapest one that does.
-            target = min((i for i in later if any(not covers(h[1], i) for h in closable)),
-                         key=lambda i: (residual[i], -i))
+        return [i for i in later if covering[i] < len(held)]
+
+    def move(current: int) -> tuple:
+        held = [(a, spans) for a, spans in package.advisories if covers(spans, current)]
+        target = best[current + 1]
+        if held and all(covers(spans, target) for _, spans in held):
+            # The cheapest release closes nothing: take the cheapest one that does, if any
+            # (a gap between two ranges may hold only yanked releases).
+            found_closing = closing(current, held)
+            if found_closing:
+                target = min(found_closing, key=lambda i: (residual[i], -i))
         closed, kept = [], 0
-        for advisory, spans, _ in held:
+        for advisory, spans in held:
             if covers(spans, target):
                 kept += general[advisory.advisory_id]
             else:

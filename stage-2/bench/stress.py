@@ -4,7 +4,9 @@
 
 300 deployments x 30 packages, 100 packages over the four ecosystems, 3,000 releases (some
 yanked), 600 advisories of 10 ranges, freezes. `spread` draws advisories evenly; `piled` puts
-every advisory on packages everyone runs, `one` on a single shared package.
+every advisory on packages everyone runs, `one` on a single shared package. A second pass
+plans many small random fleets whose advisories have several ranges, with yanked releases and
+freezes: shapes the harness's quarters do not produce.
 """
 from __future__ import annotations
 
@@ -95,8 +97,56 @@ def violation(snapshot: FleetSnapshot, day: int, slots: int, plan: list) -> str 
     return None
 
 
+def small(seed: int) -> tuple[FleetSnapshot, int, int]:
+    """A tiny fleet with multi-range advisories, many yanks and freezes; a day and slots."""
+    rng = random.Random(seed)
+    keys = [PackageId(ECOSYSTEMS[i % 4], f"q{i}") for i in range(rng.randint(1, 5))]
+    releases = {k: [parse_version(k.ecosystem, TEXT[k.ecosystem].format(i))
+                    for i in range(rng.randint(2, 9))] for k in keys}
+    installable = {k: [v for v in releases[k] if rng.random() > 0.4] for k in keys}
+    advisories, by_package = {}, {k: {} for k in keys}
+    for i in range(rng.randint(1, 8)):
+        key = rng.choice(keys)
+        ranges = []
+        for _ in range(rng.randint(1, 3)):
+            lo, hi = sorted(rng.sample(range(len(releases[key])), 2))
+            ranges.append(Range(None if rng.random() < 0.2 else releases[key][lo],
+                                None if rng.random() < 0.2 else releases[key][hi]))
+        advisory = Advisory(f"A{i}", key, tuple(ranges), rng.randint(0, 100),
+                            rng.randint(0, 1000), 0, rng.choice([None, 1]))
+        advisories[advisory.advisory_id] = advisory
+        by_package[key][advisory.advisory_id] = advisory
+    day = rng.randint(1, 20)
+    deployments = {}
+    for i in range(rng.randint(1, 8)):
+        deployment_id = f"d{i}"
+        packages = {k: rng.choice(releases[k]) for k in keys if rng.random() < 0.8}
+        exposures = {a.advisory_id: Exposure(deployment_id, a.advisory_id, 0, a.fix_by(0))
+                     for a in advisories.values()
+                     if a.package in packages and a.affects(packages[a.package])}
+        freezes = [Freeze(deployment_id, day, day)] if rng.random() < 0.15 else []
+        windows = tuple(sorted(rng.sample(range(7), rng.randint(1, 7))))
+        deployments[deployment_id] = Deployment(deployment_id, "t1", rng.randint(1, 5), windows,
+                                                packages, 0, exposures, freezes)
+    snapshot = FleetSnapshot(day, deployments, advisories, by_package, releases, installable, {})
+    return snapshot, day, rng.randint(0, 6)
+
+
+def fuzz(cases: int = 20000) -> dict:
+    broken = []
+    for seed in range(cases):
+        snapshot, day, slots = small(seed)
+        try:
+            found = violation(snapshot, day, slots, plan_day(snapshot, day, slots))
+        except Exception as error:  # report it with its seed
+            found = f"{type(error).__name__}: {error}"
+        if found:
+            broken.append((seed, found))
+    return {"cases": cases, "failures": len(broken), "first": broken[:3]}
+
+
 def main() -> None:
-    out = {}
+    out = {"random_multi_range": fuzz()}
     for shape in ("spread", "piled", "one"):
         snapshot = build(shape)
         exposures = sum(len(d.exposures) for d in snapshot.deployments.values())
