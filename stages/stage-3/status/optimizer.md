@@ -2,18 +2,19 @@
 
 ## Done
 - Synced with `main` after the bootstrap merge; `stage-1/` and `stage-2/` match `main`.
-- Stage 3 planner in `stage-3/app/planner.py` and `planner_lib/` (committed and pushed): sets
-  of upgrades chosen by worth per slot, free riders, and `starting.walk` for rule 4.
-- Bench ported to `world_3` (all three profiles), brute-force rule fuzz, volume stress,
-  HTTP quarters with `world_3.audit` (5 passed before the rider change).
+- Planner in `stage-3/app/planner.py` and `planner_lib/`: sets of upgrades chosen by worth per
+  slot, free riders, and `starting.walk` for rule 4. The Stage 2 range-gap case cannot arise:
+  closing releases are listed directly, never taken as a minimum over a possibly empty set.
+- Bench over every `world_3` profile; `stage-3/bench/results.json` measured at 776e410.
+  Held-out mean 77.14, worst 59.37, 0 violations.
 
 ## In progress
-- Held-out validation (seeds 5000-5019, all profiles, default and largest sizes).
+- Handed off to reviewer and lead for `BRANCH_ACCEPT`. No module commits while under review.
 
 ## Next
-- Write `stage-3/bench/results.json`, re-run HTTP quarters and the load probe on the final
-  commit, merge `origin/main`, run tests, hand off to reviewer and lead.
+- Fix any rejection in a new commit. If a late backend change lands before the stage closes,
+  re-run the benchmark once and refresh `results.json`.
 - No Stage 4 material until the lead opens it.
 
 ## Last commit
-- See `git log seat/optimizer` (rider change: "Stage 3 free riders").
+- See `git log seat/optimizer`; planner code last changed at 776e410.
