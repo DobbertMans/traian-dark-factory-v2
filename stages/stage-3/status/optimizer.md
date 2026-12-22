@@ -10,7 +10,8 @@
   quarter of this host's speed, as the starting policy alone does.
 
 ## In progress
-- Nothing. The reviewer accepted 1994409 (BRANCH_ACCEPT); the lead's merge is next.
+- Nothing. Merged into `main` at 289d256; the reviewer accepted the integrated build. The lead
+  closes the stage next.
 
 ## Next
 - If a late backend change lands before the stage closes,
