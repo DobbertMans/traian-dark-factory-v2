@@ -5,7 +5,7 @@
 - **Seed:** Copied frozen `stage-3/` (`stage-3-final @ ca0c8bbd1c30e34f4b562e84196e340a69034a4e`) → `stage-4/` on `main @ e16f51020bc2bce280ac201edb49b2578a2ef22e`
 - **Frozen:** `stage-1/` (`stage-1-final`), `stage-2/` (`stage-2-final`), and `stage-3/` (`stage-3-final`) are permanently frozen and must never be modified.
 - **Module Ownership:**
-  - `builder-core`: `stage-4/Dockerfile`, `stage-4/RUN.md`, `stage-4/requirements*.txt`, `stage-4/.dockerignore`, `stage-4/app/{__init__,main,api,models,errors,domain,versions,reachability,state,timeline,operations,service,storage,transfer,views}.py`, `stage-4/tests/` (+ minimal Stage 4 starting-policy hook during bootstrap only, then `planner.py` & `planner_lib/` transfer exclusively to `optimizer`).
+  - `builder-core`: `stage-4/Dockerfile`, `stage-4/RUN.md`, `stage-4/requirements*.txt`, `stage-4/.dockerignore`, `stage-4/app/{__init__,main,api,models,errors,domain,versions,reachability,state,timeline,history,records,operations,service,storage,transfer,views}.py`, `stage-4/tests/` (+ minimal Stage 4 starting-policy hook during bootstrap only, then `planner.py` & `planner_lib/` transfer exclusively to `optimizer`).
   - `builder-ui`: `stage-4/app/static/`, `stage-4/app/ui_routes.py`, `stage-4/tests_ui/`.
   - `optimizer`: `stage-4/bench/` immediately; `stage-4/app/planner.py` & `stage-4/app/planner_lib/` exclusively after `builder-core` bootstrap lands on `main`.
   - `tester`: `stages/stage-4/requirements_tester.json`, `stage-4/tests_blackbox/`.
