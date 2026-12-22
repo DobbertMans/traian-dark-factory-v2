@@ -1,29 +1,18 @@
 # Stage 4 — optimizer
 
 ## Done
-- Merged `main` at the Stage 4 kickoff (e16f510) into `seat/optimizer` (0b34b89).
-- `stage-4/bench/sim.py` plays `world_4` (all four profiles). The Stage 3 planner carried over,
-  fed accepted and withdrawn exposures away: 0 violations on seed 100.
-- `stage-4/bench/proto.py`, tuning seeds 100-104: trusting a team less when last day's upgrades
-  did not show adds about 1.5 points in the `interrupted` profile (mean 73.50 -> 73.85); counting
-  by deployment avoids losing in the other profiles. Discounting low severity: about +0.1.
-
-- Round 1, tuning seeds 100-104, default size (starting policy = 0): current-weight greedy
-  71.66 mean / 56.72 worst, carried-over planner 73.50 / 60.79, 0 violations. One-factor
-  parameter sweep with both ideas on: 73.61 to 74.01, nothing clearly ahead;
-  `exploit_percent` 60 and `leftover` 4 to be confirmed on more seeds.
+- Merged `main` with the Stage 4 bootstrap (8c13e95).
+- Planner (4aa029a, pushed): accepted risk weighs nothing while it lasts, low severity counts
+  half, a team whose recent plans do not show in its scans is trusted less. `bench/` plays
+  `world_4` with the Stage 4 domain types. Rules fuzz 20,000: 0 failures; unit tests 694 passed;
+  one quarter over HTTP with the harness audit: 0 violations.
 
 ## In progress
-- Waiting for builder-core's Stage 4 bootstrap (e529f6c, in review) on `main`. In a scratch
-  copy of it (`../s4wt`, outside the repo) `sim.py` runs on the new domain types. Seeds 100-109:
-  planner with accepted days weighed 0: 72.54 mean / 59.64 worst; with team trust 0.3 below a
-  quarter carried out and low severity at 0.5: 72.91 / 60.34, `interrupted` 71.89 -> 73.19.
-  `exploit_percent` 60 and `leftover` 4 showed no consistent gain.
+- Held-out benchmark on 4aa029a (seeds 5000-5019, started 07:56, up to an hour under load).
 
 ## Next
-- Then `planner.py` and `planner_lib/` are mine: move the ideas in, adapt `sim.py` to the
-  Stage 4 domain types, held-out seeds, 2-CPU latency, `bench/results.json` (still the Stage 3
-  copy).
+- Latency in a 2-CPU container and `populate.py`, HTTP quarters, load probe, black-box run,
+  `bench/results.json`, hand off to reviewer and lead.
 
 ## Last commit
-- See `git log seat/optimizer`.
+- 4aa029a (planner code).
