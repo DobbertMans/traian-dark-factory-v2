@@ -30,9 +30,9 @@ class Params:
     spread: int = 2             # less priority for packages that keep drawing advisories
     exponent: float = 0.8       # a set of slots scores gain / slots ** exponent
     # Bounds. Work is counted in packages revised by arc consistency and bounds a whole plan's
-    # proposals, at one and a half times the most any harness quarter measured needs. Only on a machine much slower than
-    # that count assumes does the clock cut in: `seconds` after the plan was begun, proposals
-    # stop searching, and a plan may then differ from a faster machine's.
+    # proposals, at one and a half times the most any harness quarter measured needs. Only on a
+    # machine much slower than that count assumes does the clock cut in: `seconds` after the
+    # plan was begun, proposals stop searching, and a plan may then differ from a faster one's.
     nodes: int = 300            # search nodes for one exposed package
     work: int = 60_000
     seconds: float = 0.55
