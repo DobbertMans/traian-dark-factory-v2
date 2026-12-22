@@ -145,7 +145,7 @@ The two runs used different seeds, so read the score change as a direction, not 
 | Seat | Model | Input | Cache write | Cache read | Output |
 |---|---|---:|---:|---:|---:|
 | builder-core | `claude-opus-5-6` | 420 | 1,411,555 | 35,337,004 | 356,364 |
-| builder-ui | `claude-sonnet-5-6` | pending | pending | pending | pending |
+| builder-ui | `claude-sonnet-5-6` | 378 | 943,733 | 31,489,511 | 176,155 |
 | optimizer | `claude-sonnet-5-6` | 772 | 1,041,140 | 77,514,511 | 469,594 |
 
 | Seat | Model | Quota before | Quota after | Used |
@@ -156,9 +156,9 @@ The two runs used different seeds, so read the score change as a direction, not 
 
 These are percentage points of each account's weekly Gemini limit, from `agy usage --json`. The snapshots were taken some time before the dispatch and several hours after the run, so they are upper limits for the run itself.
 
-`usage.json` merges the output of `harness usage` from each Claude Code seat's computer. It does not include builder-ui yet.
+`usage.json` merges the output of `harness usage` from each Claude Code seat's computer. The two Sonnet seats are added together there; the table above shows them separately.
 
-**Cost:** the mandates list the plan behind each seat: Claude Pro for the three Claude Code seats and Google AI Pro for the three Antigravity seats. At Anthropic's list prices the tokens would cost $21.25 for builder-core and $15.05 for the optimizer, using the 5-minute cache-write rate as `harness usage` does. builder-ui is pending. `harness usage` has no price for the 5.6 models and shows them as unpriced.
+**Cost:** the mandates list the plan behind each seat: Claude Pro for the three Claude Code seats and Google AI Pro for the three Antigravity seats. At Anthropic's list prices the tokens would cost **$43.58**: $21.25 for builder-core, $15.05 for the optimizer and $7.27 for builder-ui, using the 5-minute cache-write rate as `harness usage` does. `harness usage` has no price for the 5.6 models and shows them as unpriced.
 
 Antigravity does not write logs that `harness usage` can read, so those seats are reported as quota used.
 
