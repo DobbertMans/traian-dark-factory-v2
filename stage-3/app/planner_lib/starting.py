@@ -46,9 +46,11 @@ def walk(
     exposed = _ranked_exposures(snapshot, catalogue, day)
     targets = {exposure.target.deployment_id: exposure.target for exposure in exposed}
     for deployment_id, moves in chosen.items():
+        if deployment_id not in targets:
+            targets[deployment_id] = _Target(snapshot.deployments[deployment_id], catalogue)
         numbers = {p: catalogue.number(p, version.key) for p, version in moves.items()}
         targets[deployment_id].add(numbers, budget)
-    ranks: dict[_Target, list[int]] = {}
+    ranks: dict[_Target, list[int]] = {target: [] for target in targets.values()}
     for rank, exposure in enumerate(exposed):
         ranks.setdefault(exposure.target, []).append(rank)
 

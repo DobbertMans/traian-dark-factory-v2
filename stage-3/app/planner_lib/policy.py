@@ -6,7 +6,8 @@ deployments, so slots are taken a set at a time, the set worth most per slot fir
   1. for each exposed package of each deployment a plan may upgrade today, propose the upgrades
      that close it: the release leaving least open, and whatever that forces to move with it;
   2. take slots by what all proposals they pay for are worth together;
-  3. if slots are left, `starting.walk` adds what still closes an exposure, which gives rule 4
+  3. other deployments join the shared slots taken, where that leaves no more open;
+  4. if slots are left, `starting.walk` adds what still closes an exposure, which gives rule 4
      by the same exact search the starting policy uses.
 
 A release's worth is the weight (§11) it is expected to take off over the next `horizon` days,
@@ -16,6 +17,7 @@ in `Params`; the clock only guards a machine far slower than the counts assume.
 from __future__ import annotations
 
 import time
+from bisect import bisect_left
 
 from app.domain import FleetSnapshot, Upgrade
 
@@ -166,12 +168,40 @@ def choose(sites: dict[str, Site], slots: int) -> tuple[set, dict]:
     return taken, assigned
 
 
+def ride(sites: dict, taken: set, assigned: dict) -> None:
+    """Upgrades that cost nothing: another deployment joins a shared slot already taken, moving
+    to a release that leaves no more open than the one it runs."""
+    released: dict = {}                     # package -> positions that have a slot
+    for shared, key, position, _ in taken:
+        if shared:
+            released.setdefault(key, []).append(position)
+    for d, site in sites.items():
+        moved, catalog = assigned[d], site.catalog
+        for i, key in enumerate(site.names):
+            if i in moved or key not in released:
+                continue
+            residual = catalog.residual(key)
+            current = catalog.packages[key].position(site.versions[i][0])
+            positions, best = site.positions[i], None
+            for position in released[key]:
+                a = bisect_left(positions, position, 1)
+                if a < len(positions) and positions[a] == position and site.full[i] >> a & 1 \
+                        and residual[position] <= residual[current] \
+                        and site.fits(moved, i, a):
+                    rank = (residual[position], -a)
+                    if best is None or rank < best[0]:
+                        best = rank, a
+            if best:
+                moved[i] = best[1]
+
+
 def plan(snapshot: FleetSnapshot, day: int, slots: int,
          params: Params = Params()) -> list[Upgrade]:
     if slots <= 0:
         return []
     sites = sites_of(Catalog(snapshot, day, params))
     taken, assigned = choose(sites, slots)
+    ride(sites, taken, assigned)
     chosen = {}
     for d, moved in assigned.items():
         if not moved:
