@@ -90,21 +90,23 @@ def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) 
     """The exposures some version closes, heaviest first. Of those on one deployment's package
     that the same versions close, only the heaviest: the walk treats the others like it."""
     ranked: list[tuple[tuple[int, str, str], _Exposed]] = []
-    # What all deployments with an exposure to an advisory, due the same day, have in common.
+    # What all deployments with an exposure to an advisory, opened the same day, have in common.
     shared: dict[tuple[str, int], tuple[PackageId, int, int]] = {}
     for deployment in snapshot.deployments.values():
         if not deployment.exposures or not deployment.can_upgrade_on(day):
             continue
-        target = _Target(deployment, catalogue)
+        target, criticality = _Target(deployment, catalogue), deployment.criticality
         newer: dict[PackageId, int] = {}
         heaviest: dict[tuple[PackageId, int], tuple[int, str]] = {}
+        accepted = deployment.acceptances  # most have none, and there are many exposures
         for exposure in deployment.exposures.values():
-            if deployment.accepted_until(exposure.advisory_id, day) is not None:
+            advisory_id = exposure.advisory_id
+            if advisory_id in accepted and deployment.accepted_until(advisory_id, day) is not None:
                 continue
-            key = (exposure.advisory_id, exposure.fix_by)
+            key = (advisory_id, exposure.opened_day)
             found = shared.get(key)
             if found is None:
-                advisory = snapshot.advisories[exposure.advisory_id]
+                advisory = exposure.advisory
                 found = shared[key] = (  # exposure_weight is proportional to criticality
                     advisory.package,
                     exposure_weight(1, advisory, exposure.fix_by, day),
@@ -117,7 +119,7 @@ def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) 
             closing = versions & ~affected
             if not closing:
                 continue
-            rank = (-weight * deployment.criticality, exposure.advisory_id)
+            rank = (-weight * criticality, advisory_id)
             best = heaviest.get((package, closing))
             if best is None or rank < best:
                 heaviest[package, closing] = rank
