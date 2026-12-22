@@ -1,18 +1,20 @@
 # Stage 4 — optimizer
 
 ## Done
-- Merged `main` with the Stage 4 bootstrap (8c13e95).
-- Planner (4aa029a, pushed): accepted risk weighs nothing while it lasts, low severity counts
-  half, a team whose recent plans do not show in its scans is trusted less. `bench/` plays
-  `world_4` with the Stage 4 domain types. Rules fuzz 20,000: 0 failures; unit tests 694 passed;
-  one quarter over HTTP with the harness audit: 0 violations.
+- Planner: accepted risk weighs nothing while it lasts, low severity counts half, a team whose
+  recent plans do not show in its scans is trusted less; less work per exposure in the walk
+  (eb6680b, merged with `main` at bfd4a93). `bench/` plays `world_4` with the Stage 4 types.
+- Held-out on 4aa029a: mean 72.76, worst 53.66, 0 violations (without the new terms 72.10 /
+  52.87). Unit tests 694 passed, black-box 34 OK (1 skipped), rules fuzz 0 failures, eight
+  quarters over HTTP with the harness audit 0 violations.
+- `populate.py` against a container: slowest plan request 157 ms on 2 CPUs, 647 ms at about a
+  quarter of this host's speed.
 
 ## In progress
-- Held-out benchmark on 4aa029a (seeds 5000-5019, started 07:56, up to an hour under load).
+- Held-out repeated on the final code (started 09:15, about 25 minutes).
 
 ## Next
-- Latency in a 2-CPU container and `populate.py`, HTTP quarters, load probe, black-box run,
-  `bench/results.json`, hand off to reviewer and lead.
+- `bench/results.json`, then hand off to reviewer and lead.
 
 ## Last commit
-- 4aa029a (planner code).
+- bfd4a93.
