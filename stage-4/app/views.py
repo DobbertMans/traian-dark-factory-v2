@@ -4,12 +4,14 @@ from __future__ import annotations
 from typing import Any
 
 from app.domain import (
+    Acceptance,
     Advisory,
     Deployment,
     Exposure,
     Freeze,
     PackageId,
     Range,
+    Reading,
     Release,
     Scan,
     Settings,
@@ -31,7 +33,7 @@ def _bound_view(version: Version | None) -> str | None:
     return None if version is None else version.text
 
 
-def _range_view(versions: Range) -> dict[str, str | None]:
+def range_view(versions: Range) -> dict[str, str | None]:
     return {"introduced": _bound_view(versions.introduced), "fixed": _bound_view(versions.fixed)}
 
 
@@ -40,7 +42,7 @@ def release_view(release: Release) -> dict[str, Any]:
         **package_version_view(release.package, release.version),
         "day": release.day,
         "requires": [
-            {"package": requirement.package.name, "range": _range_view(requirement.range)}
+            {"package": requirement.package.name, "range": range_view(requirement.range)}
             for requirement in release.requires
         ],
     }
@@ -50,11 +52,13 @@ def advisory_view(advisory: Advisory) -> dict[str, Any]:
     return {
         "advisory_id": advisory.advisory_id,
         **package_view(advisory.package),
-        "ranges": [_range_view(versions) for versions in advisory.ranges],
+        "ranges": [range_view(versions) for versions in advisory.ranges],
         "severity": advisory.severity,
         "likelihood": advisory.likelihood,
         "published_day": advisory.published_day,
         "exploited_day": advisory.exploited_day,
+        "amended_day": advisory.amended_day,
+        "withdrawn_day": advisory.withdrawn_day,
     }
 
 
@@ -76,18 +80,32 @@ def deployment_view(
 
 
 def exposure_view(
-    exposure: Exposure, advisory: Advisory, scan: Scan, via: Via, day: int
+    exposure: Exposure, scan: Scan, via: Via, accepted_until: int | None, reading: Reading
 ) -> dict[str, Any]:
-    """The exposure at the end of ``day``, when ``scan`` was the deployment's latest."""
+    """The exposure on the day read, when ``scan`` was the deployment's latest."""
+    advisory, day = exposure.advisory, reading.day
+    fix_by = exposure.fix_by_on(day)
     return {
         "deployment_id": exposure.deployment_id,
-        "advisory_id": exposure.advisory_id,
+        "advisory_id": advisory.advisory_id,
         **package_version_view(advisory.package, scan.packages[advisory.package]),
         "via": via[advisory.package],
         "opened_day": exposure.opened_day,
-        "fix_by": exposure.fix_by,
-        "exploited": advisory.is_exploited_on(day),
-        "overdue": exposure.is_overdue_on(day),
+        "fix_by": fix_by,
+        "exploited": advisory.is_exploited_on(day) and advisory.flagged_day <= reading.known,
+        "overdue": day > fix_by and accepted_until is None,
+        "accepted_until": accepted_until,
+    }
+
+
+def acceptance_view(
+    deployment_id: str, advisory_id: str, acceptance: Acceptance
+) -> dict[str, Any]:
+    return {
+        "deployment_id": deployment_id,
+        "advisory_id": advisory_id,
+        "from": acceptance.first,
+        "until": acceptance.last,
     }
 
 

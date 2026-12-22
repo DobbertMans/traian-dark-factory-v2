@@ -7,7 +7,8 @@ def test_publish_and_flag_advisory(api):
             "ranges": [{"introduced": "1.0.0", "fixed": "1.2.0"}],
             "severity": 75, "likelihood": 120, "day": 3}
     response = api.post("feed", "/advisories", body)
-    expected = {"ecosystem": "plain", **body, "published_day": 3, "exploited_day": None}
+    expected = {"ecosystem": "plain", **body, "published_day": 3, "exploited_day": None,
+                "amended_day": None, "withdrawn_day": None}
     del expected["day"]
     assert (response.status_code, response.json()) == (201, {"advisory": expected})
     assert_error(api.post("feed", "/advisories", body), 409, "already_exists")
@@ -66,7 +67,7 @@ def test_exposure_lifecycle(fleet):
     assert fleet.exposures("t1") == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
          "version": "1.0.0", "via": ["libz"], "opened_day": 1, "fix_by": 31, "exploited": False,
-         "overdue": False}]
+         "overdue": False, "accepted_until": None}]
     fleet.scan("d1", day=5, libz="1.2.0")  # still inside the range: the same exposure
     assert fleet.exposures("t1")[0]["version"] == "1.2.0"
     assert fleet.exposures("t1")[0]["opened_day"] == 1
