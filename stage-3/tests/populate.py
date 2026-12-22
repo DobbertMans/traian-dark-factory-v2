@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 
 TEAMS, DEPLOYMENTS, PACKAGES, RELEASES_EACH, ADVISORIES = 20, 300, 100, 30, 600
 ECOSYSTEMS = ("plain", "wren", "heron", "crane")
-PACKAGES_PER_DEPLOYMENT, DAYS, SCANS_PER_DAY, SLOTS = 30, 180, 30, 12
+PACKAGES_PER_DEPLOYMENT, DAYS, SCANS_PER_DAY, SLOTS = 30, 180, 60, 12
+MAX_REQUIREMENTS, CHANGED_PER_SCAN = 10, 4
 
 
 class Client:
@@ -66,11 +67,36 @@ def reset_body(rng: random.Random) -> dict[str, object]:
     }
 
 
-def scan(client: Client, rng: random.Random, deployment: int, day: int) -> None:
-    packages = [
-        {**package(n), "version": version(rng.randrange(RELEASES_EACH // 2))}
-        for n in rng.sample(range(PACKAGES), PACKAGES_PER_DEPLOYMENT)
+def requirements(rng: random.Random, package_number: int, number: int) -> list[dict[str, object]]:
+    """Packages of the same ecosystem at about the same age; most of them hold when scanned."""
+    others = range(package_number % len(ECOSYSTEMS), PACKAGES, len(ECOSYSTEMS))
+    needed = rng.sample([n for n in others if n != package_number], rng.randint(0, MAX_REQUIREMENTS))
+    return [
+        {
+            "package": package(n)["package"],
+            "range": {
+                "introduced": version(max(0, number - rng.randint(5, 20))),
+                "fixed": version(number + rng.randint(5, 20)),
+            },
+        }
+        for n in needed
     ]
+
+
+Fleet = dict[int, dict[int, int]]  # the version each deployment runs of its packages
+
+
+def scan(client: Client, rng: random.Random, fleet: Fleet, deployment: int, day: int) -> None:
+    """A few packages moved since the last scan and one was replaced."""
+    running = fleet.setdefault(deployment, {})
+    for n in rng.sample(sorted(running), min(len(running), CHANGED_PER_SCAN)):
+        running[n] = min(running[n] + rng.randint(0, 2), RELEASES_EACH - 1)
+    if running:
+        del running[rng.choice(sorted(running))]
+    absent = [n for n in range(PACKAGES) if n not in running]
+    for n in rng.sample(absent, PACKAGES_PER_DEPLOYMENT - len(running)):
+        running[n] = rng.randrange(RELEASES_EACH // 2)
+    packages = [{**package(n), "version": version(number)} for n, number in running.items()]
     client.call("POST", f"/deployments/d{deployment}/scans", "scanner", {"day": day, "packages": packages})
 
 
@@ -91,16 +117,18 @@ def main() -> None:
     client.call("POST", "/_test/reset", "", reset_body(rng))
     for package_number in range(PACKAGES):
         for number in range(RELEASES_EACH):
-            body = {**package(package_number), "version": version(number), "day": 0}
+            requires = requirements(rng, package_number, number)
+            body = {**package(package_number), "version": version(number), "day": 0, "requires": requires}
             client.call("POST", "/releases", "feed", body)
+    fleet: Fleet = {}
     for deployment in range(DEPLOYMENTS):
-        scan(client, rng, deployment, 0)
+        scan(client, rng, fleet, deployment, 0)
     for number in range(ADVISORIES):
         day = number * DAYS // ADVISORIES
         if number * DAYS % ADVISORIES < DAYS:  # the first advisory of a new day
             client.call("POST", "/plans", "ops", {"day": day, "slots": SLOTS})
             for deployment in rng.sample(range(DEPLOYMENTS), SCANS_PER_DAY):
-                scan(client, rng, deployment, day)
+                scan(client, rng, fleet, deployment, day)
         publish_advisory(client, rng, number, day)
         if number % 10 == 0:
             client.call("POST", f"/advisories/A{number}/exploited", "feed", {"day": day})
@@ -108,6 +136,8 @@ def main() -> None:
             client.call("POST", "/yanks", "feed", yank)
             freeze = {"deployment_id": f"d{number % DEPLOYMENTS}", "from": day, "until": day + 7, "day": day}
             client.call("POST", "/freezes", "ops", freeze)
+            change = {"day": day, "criticality": rng.randint(1, 5)}
+            client.call("POST", f"/deployments/d{number * 7 % DEPLOYMENTS}/changes", "ops", change)
     print(client.call("GET", "/summary", "ops").decode())
     export = client.call("GET", "/_test/export", "")
     client.call("POST", "/_test/import", "", json.loads(export))

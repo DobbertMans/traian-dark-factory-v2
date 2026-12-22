@@ -171,7 +171,9 @@ async def get_advisory(request: Request, advisory_id: str) -> Response:
 async def get_deployment(request: Request, deployment_id: str) -> Response:
     state, caller = _reader(request, "team", "ops")
     deployment = find_visible_deployment(state, caller, deployment_id)
-    return json_response(encode_json({"deployment": deployment_view(deployment)}))
+    day = _parse_as_of(state, request.query_params.get("as_of"))
+    view = deployment_view(deployment, deployment.settings_on(day), deployment.scan_on(day))
+    return json_response(encode_json({"deployment": view}))
 
 
 @router.get("/exposures")
@@ -179,31 +181,42 @@ async def list_exposures(request: Request) -> Response:
     state, caller = _reader(request, "team", "ops")
     limit = _parse_limit(request.query_params.get("limit"))
     after = _parse_after(request.query_params.get("after"))
+    day = _parse_as_of(state, request.query_params.get("as_of"))
     ecosystem = _parse_ecosystem(request.query_params.get("ecosystem"))
     deployment_id = request.query_params.get("deployment_id")
     if deployment_id is None:
         deployment_ids = state.deployment_ids(caller.team_id)
     else:
         deployment_ids = [find_visible_deployment(state, caller, deployment_id).deployment_id]
-    exposures = state.exposures_after(deployment_ids, after)
+    exposures = state.exposures_after(deployment_ids, after, day)
     if ecosystem is not None:
         exposures = (e for e in exposures if state.ecosystem_of(e) == ecosystem)
-    return json_response(encode_json(_exposure_page(state, exposures, limit)))
+    return json_response(encode_json(_exposure_page(state, exposures, limit, day)))
 
 
 @router.get("/summary")
 async def get_summary(request: Request) -> Response:
     state, _ = _reader(request, "ops")
-    return json_response(encode_json(state.summary()._asdict()))
+    day = _parse_as_of(state, request.query_params.get("as_of"))
+    return json_response(encode_json(state.summary(day)._asdict()))
 
 
-def _exposure_page(state: State, exposures: Iterable[Exposure], limit: int) -> dict[str, Any]:
+def _exposure_page(
+    state: State, exposures: Iterable[Exposure], limit: int, day: int
+) -> dict[str, Any]:
     page: list[dict[str, Any]] = []
     for exposure in exposures:
         if len(page) == limit:
             return {"exposures": page, "has_more": True}
-        page.append(exposure_view(state, exposure))
+        page.append(_exposure_on(state, exposure, day))
     return {"exposures": page, "has_more": False}
+
+
+def _exposure_on(state: State, exposure: Exposure, day: int) -> dict[str, Any]:
+    scan = state.deployments[exposure.deployment_id].scan_on(day)
+    return exposure_view(
+        exposure, state.advisories[exposure.advisory_id], scan, state.via(scan), day
+    )
 
 
 def _parse_limit(text: str | None) -> int:
@@ -211,6 +224,16 @@ def _parse_limit(text: str | None) -> int:
         return DEFAULT_LIMIT
     if not re.fullmatch(r"[0-9]{1,9}", text) or not 1 <= int(text) <= MAX_LIMIT:
         raise validation_failed(f"limit must be an integer from 1 to {MAX_LIMIT}")
+    return int(text)
+
+
+def _parse_as_of(state: State, text: str | None) -> int:
+    """The day to read: the highest accepted one, or an earlier one the state goes back to."""
+    if text is None:
+        return state.highest_day
+    first, last = state.history_start, state.highest_day
+    if not re.fullmatch(r"[0-9]{1,4000}", text) or not first <= int(text) <= last:
+        raise validation_failed(f"as_of must be a day from {first} to {last}")
     return int(text)
 
 

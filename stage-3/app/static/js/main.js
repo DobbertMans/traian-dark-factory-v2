@@ -6,6 +6,7 @@ import { createAdvisoriesView } from "./views/advisories.js";
 import { createDashboardView } from "./views/dashboard.js";
 import { createDeploymentsView } from "./views/deployments.js";
 import { createExposuresView } from "./views/exposures.js";
+import { createHistoryView } from "./views/history.js";
 import { createInsightsView } from "./views/insights.js";
 import { createPlansView } from "./views/plans.js";
 import { createReleasesView } from "./views/releases.js";
@@ -25,6 +26,7 @@ const ctx = {
 const factories = {
   insights: createInsightsView,
   exposures: createExposuresView,
+  history: createHistoryView,
   deployments: createDeploymentsView,
   advisories: createAdvisoriesView,
   plans: createPlansView,
@@ -63,8 +65,8 @@ function navigate(name) {
 }
 
 function setSession(session) {
-  // The API lists no freezes or yanks, so a session remembers the ones it made.
-  app.session = session && { freezes: [], yanks: [], ...session };
+  // The API lists no releases, freezes or yanks, so a session remembers its own.
+  app.session = session && { freezes: [], yanks: [], releases: [], ...session };
   app.today = null;
   for (const view of Object.values(views)) view.reset();
 }
