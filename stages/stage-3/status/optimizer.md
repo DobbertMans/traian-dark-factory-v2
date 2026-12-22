@@ -10,10 +10,10 @@
   quarter of this host's speed, as the starting policy alone does.
 
 ## In progress
-- Handed off again to reviewer and lead. No module commits while under review.
+- Nothing. The reviewer accepted 1994409 (BRANCH_ACCEPT); the lead's merge is next.
 
 ## Next
-- Fix any rejection in a new commit. If a late backend change lands before the stage closes,
+- If a late backend change lands before the stage closes,
   re-run the benchmark once and refresh `results.json`.
 - No Stage 4 material until the lead opens it.
 
