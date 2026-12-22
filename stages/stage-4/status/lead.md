@@ -11,7 +11,7 @@
   - `tester`: `stages/stage-4/requirements_tester.json`, `stage-4/tests_blackbox/`.
   - `reviewer`: `stages/stage-4/requirements_reviewer.json`, `stages/stage-4/verdict.json`, `stages/stage-4/status/reviewer.md`.
 - **Merged into `main`:**
-  - `stages/stage-4/requirements.json` (45 clauses: `tester` 15 @ `0260358e` + `reviewer` 30 @ `29f819b0`)
+  - `stages/stage-4/requirements.json` (45 clauses: `tester` 15 @ `0260358e` + `reviewer` 30 @ `19a7be12`; `REQ-S4-9.1` reconciled to Stage 4 "Upgrades": Stage 3→4 import bars scan `day < H` and `known < H` while preserving `as_of < H`)
 - **Rejections:** none
 - **Waiting On:**
   1. `builder-core` Stage 4 bootstrap (`stage-4/RUN.md` updated for Stage 4 + full Stage 4 core & starting policy + unit tests) → direct handoff to `reviewer` for `BRANCH_ACCEPT`.
