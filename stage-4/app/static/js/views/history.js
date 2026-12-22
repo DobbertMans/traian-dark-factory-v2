@@ -12,19 +12,22 @@ const signed = (n) => (n > 0 ? `+${num(n)}` : num(n));
 export function createHistoryView(root, ctx) {
   const number = () => el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
   const fromInput = number();
+  const fromKnown = number();
   const toInput = number();
+  const toKnown = number();
   const submit = el("button", { type: "submit", class: "btn btn-primary" }, "Compare days");
   const result = el("div", { class: "stack result", "aria-live": "polite" });
   const form = el("form", { class: "card row", novalidate: true },
-    field("history-from", "Earlier day", fromInput), field("history-to", "Later day", toInput), submit);
+    field("history-from", "Earlier day", fromInput), field("history-from-known", "Earlier, as known on (optional)", fromKnown),
+    field("history-to", "Later day", toInput), field("history-to-known", "Later, as known on (optional)", toKnown), submit,
+    el("p", { class: "small muted full" }, "To see what late scans changed, pick the same day twice and give only one side a “known on” day."));
   replace(root, el("div", { class: "stack" }, form, result));
 
   const permitted = () => ctx.session() && ctx.session().role === "ops";
 
   function reset() {
     submit.disabled = !permitted();
-    fromInput.value = "";
-    toInput.value = "";
+    for (const input of [fromInput, fromKnown, toInput, toKnown]) input.value = "";
     replace(result, notice(permitted()
       ? "Choose two days to see how the fleet stood at the end of each, and what changed between them."
       : "Open the dashboard with the operations token to read the past."));
@@ -49,21 +52,21 @@ export function createHistoryView(root, ctx) {
     const rows = MEASURES.map(([name, label]) => ({ label, a: before.summary[name], b: after.summary[name] }));
     return [
       el("section", { class: "card" }, el("h3", {}, "Totals at the end of each day"),
-        table(`Day ${before.summary.day} against day ${after.summary.day}`, [
+        table(`${before.title} against ${after.title}`, [
           { label: "Measure", render: (r) => r.label },
-          { label: `Day ${before.summary.day}`, numeric: true, render: (r) => num(r.a) },
-          { label: `Day ${after.summary.day}`, numeric: true, render: (r) => num(r.b) },
+          { label: before.title, numeric: true, render: (r) => num(r.a) },
+          { label: after.title, numeric: true, render: (r) => num(r.b) },
           { label: "Change", numeric: true, render: (r) => signed(r.b - r.a) },
         ], rows)),
-      changes("Opened in between", "No new exposure is open on the later day.", after.open.filter((e) => !earlier.has(key(e)))),
-      changes("Closed in between", "Everything open on the earlier day is still open.", before.open.filter((e) => !later.has(key(e)))),
+      changes("Only on the later side", "Nothing is open on the later side that was not on the earlier one.", after.open.filter((e) => !earlier.has(key(e)))),
+      changes("Only on the earlier side", "Everything open on the earlier side is still open on the later one.", before.open.filter((e) => !later.has(key(e)))),
     ];
   }
 
-  async function read(api, asOf) {
-    const summary = await api.summary({ asOf });
-    const { all } = await allExposures(api, { asOf });
-    return { summary, open: all };
+  async function read(api, asOf, known) {
+    const summary = await api.summary({ asOf, known });
+    const { all } = await allExposures(api, { asOf, known });
+    return { summary, open: all, title: known === null ? `Day ${asOf}` : `Day ${asOf}, known on ${known}` };
   }
 
   // Defaults come from the day already read, so nothing arrives late over typing.
@@ -78,15 +81,22 @@ export function createHistoryView(root, ctx) {
     event.preventDefault();
     const session = ctx.session();
     if (!permitted()) return;
-    const days = [fromInput, toInput].map((input) => (/^\d+$/.test(input.value) ? Number(input.value) : null));
-    if (days[0] === null || days[1] === null || days[0] > days[1]) {
-      replace(result, notice("Enter two whole days, the earlier one first.", "error"));
+    const whole = (input) => (/^\d+$/.test(input.value) ? Number(input.value) : null);
+    const [from, to] = [whole(fromInput), whole(toInput)];
+    const knowns = [[fromKnown, from], [toKnown, to]].map(([input, asOf]) => {
+      const value = whole(input);
+      const bad = input.validity.badInput || (input.value !== "" && (value === null || asOf === null || value < asOf));
+      return bad ? undefined : value;
+    });
+    if (from === null || to === null || from > to || knowns.includes(undefined)) {
+      replace(result, notice("Enter two whole days, the earlier one first. A “known on” day cannot be before its day.", "error"));
       return;
     }
     await whileBusy(submit, async () => {
       replace(result, skeleton(6));
       try {
-        const [before, after] = [await read(session.api, days[0]), await read(session.api, days[1])];
+        const before = await read(session.api, from, knowns[0]);
+        const after = await read(session.api, to, knowns[1]);
         if (ctx.session() === session) replace(result, render(before, after));
       } catch (error) {
         if (ctx.session() === session) replace(result, notice(describeError(error), "error"));

@@ -17,6 +17,7 @@ const ADVICE = {
   validation_failed: "The service rejected the input. Check the values and try again.",
   unknown_release: "That version has not been released. Check the ecosystem, package and version.",
   already_released: "That package and version are already released.",
+  not_exposed: "The deployment has no open exposure to that advisory, so there is nothing to accept.",
   withdrawn: "That advisory has been withdrawn and takes no further changes.",
   already_exploited: "That advisory is already flagged as exploited.",
   before_publication: "“Since” cannot be earlier than the day the advisory was published.",
@@ -42,10 +43,10 @@ export const isUnconfirmed = (error) => error instanceof ApiError && (error.stat
 
 // Follows the `after` cursor (§9) through every page, handing each to `onPage`.
 // The page cap only guards against a cursor that never ends.
-export async function eachExposurePage(api, { deploymentId, ecosystem, asOf } = {}, onPage, maxPages = 400) {
+export async function eachExposurePage(api, { deploymentId, ecosystem, asOf, known } = {}, onPage, maxPages = 400) {
   let after = null;
   for (let page = 0; page < maxPages; page += 1) {
-    const result = await api.exposures({ deploymentId, ecosystem, asOf, limit: 500, after });
+    const result = await api.exposures({ deploymentId, ecosystem, asOf, known, limit: 500, after });
     const last = result.exposures[result.exposures.length - 1];
     const more = result.has_more && Boolean(last);
     if (onPage(result.exposures) === false) return false;
@@ -65,7 +66,8 @@ export const isAuthError = (error) => error instanceof ApiError && (error.status
 
 // `?as_of=` reads the past (stage 3); day 0 is a valid value.
 const isDay = (asOf) => asOf !== undefined && asOf !== null;
-const past = (asOf) => (isDay(asOf) ? `?as_of=${asOf}` : "");
+// `known` (stage 4) is only valid together with `as_of`.
+const past = (asOf, known) => (isDay(asOf) ? `?as_of=${asOf}${isDay(known) ? `&known=${known}` : ""}` : "");
 
 export function createApi(token) {
   async function request(path, { method = "GET", body, headers = {} } = {}) {
@@ -91,19 +93,22 @@ export function createApi(token) {
 
   return {
     health: () => request("/health"),
-    summary: ({ asOf } = {}) => request(`/summary${past(asOf)}`),
-    exposures: ({ deploymentId, ecosystem, asOf, limit, after } = {}) => {
+    summary: ({ asOf, known } = {}) => request(`/summary${past(asOf, known)}`),
+    exposures: ({ deploymentId, ecosystem, asOf, known, limit, after } = {}) => {
       const query = new URLSearchParams();
       if (deploymentId) query.set("deployment_id", deploymentId);
       if (ecosystem) query.set("ecosystem", ecosystem);
       if (limit) query.set("limit", String(limit));
       if (after) query.set("after", after);
       if (isDay(asOf)) query.set("as_of", String(asOf));
+      if (isDay(known)) query.set("known", String(known));
       const suffix = query.toString();
       return request(`/exposures${suffix ? `?${suffix}` : ""}`);
     },
     deployment: (id, { asOf } = {}) => request(`/deployments/${encodeURIComponent(id)}${past(asOf)}`).then((r) => r.deployment),
     advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
+    accept: (body, key) =>
+      request("/acceptances", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.acceptance),
     freeze: (body, key) =>
       request("/freezes", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.freeze),
     revise: (id, kind, body, key) => {

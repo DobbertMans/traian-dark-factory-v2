@@ -9,6 +9,15 @@ const MAX_RANGES = 10;
 const number = () => el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
 const text = () => el("input", { type: "text", spellcheck: "false", autocapitalize: "off", maxlength: "64" });
 
+function history(a) {
+  const events = [
+    a.amended_day === null ? null : `Amended day ${a.amended_day}`,
+    a.exploited_day === null ? null : `Exploited since day ${a.exploited_day}`,
+    a.withdrawn_day === null ? null : `Withdrawn day ${a.withdrawn_day}`,
+  ].filter(Boolean);
+  return events.join("; ") || "As published";
+}
+
 function rangeRows() {
   const rows = [];
   const list = el("div", { class: "stack-s" });
@@ -66,9 +75,7 @@ export function createReviseSection(session) {
       { label: "Advisory", render: (a) => a.advisory_id },
       { label: "Severity", numeric: true, render: (a) => String(a.severity) },
       { label: "Affected", render: (a) => a.ranges.map(describeRange).join("; ") },
-      { label: "State", render: (a) => (a.withdrawn_day !== null ? `Withdrawn day ${a.withdrawn_day}`
-        : a.exploited_day !== null ? `Exploited since day ${a.exploited_day}`
-          : a.amended_day !== null ? `Amended day ${a.amended_day}` : "Current") },
+      { label: "History", render: history },
     ], session.revisions)
     : notice("Advisories you revise here are listed with their new values."));
 
