@@ -1,0 +1,84 @@
+{
+  "stage": "stage-3",
+  "track": "exposure",
+  "reviewed_commit": "289d2563fe3718d6d0acc923f8314f29267dd7f6",
+  "decision": "ACCEPT",
+  "checks_run": [
+    {
+      "name": "official_isolated_harness",
+      "command": "python3 mandates/tools/check_stage.py --harness-dir /home/factory/starfield-buildathon-2026 --python /home/factory/starfield-buildathon-2026/.venv/bin/python --track exposure --repo /tmp/stage3_integrated_repo --stage 3 --mode isolated --out /tmp/stage3_isolated_out",
+      "exit_code": 0,
+      "summary": "stage 1: pass (8/8 passed, 0 failed, 0 errors, 0 leaks, 0 fabrications); stage 2: pass (12/12 passed, 0 failed, 0 errors, 0 leaks, 0 fabrications; live upgrade source stage-1); stage 3: pass (6/6 passed, 0 failed, 0 errors, 0 leaks, 0 fabrications; live upgrade source stage-2); stage 4: fail (log redacted); highest contiguous stage: 3; claimed stage: 3 on the shipped checks; overshoot: null"
+    },
+    {
+      "name": "unit_tests_on_integrated_commit",
+      "command": "docker run --rm --user root -v /tmp/stage3_integrated_repo:/work:ro -w /work/stage-3 stage3-integrated:289d2563 sh -c \"pip install --no-cache-dir -q pytest httpx && python -m pytest tests -q\"",
+      "exit_code": 0,
+      "summary": "624 passed in 63.23s (0 failed, 0 skipped)"
+    },
+    {
+      "name": "blackbox_suite_with_stage1_stage2_transfers_and_sigkill_restart",
+      "command": "/home/factory/starfield-buildathon-2026/.venv/bin/python stage-3/tests_blackbox/run_blackbox.py --base-url http://127.0.0.1:18093 --stage2-url http://127.0.0.1:18092 --stage1-url http://127.0.0.1:18091 --restart-cmd \"docker kill s3-verify && docker start s3-verify\" -v",
+      "exit_code": 0,
+      "summary": "Ran 27 tests in 10.959s — OK (0 failed, 0 skipped; covers Stage 1 & Stage 2 regressions, POST /releases requires validation/idempotency, top-level & via chains/cycles/diamonds/ecosystems, Rule 3/4 co-upgrade plans, as_of historical queries & validation precedence, live Stage-1->Stage-3 & Stage-2->Stage-3 export/import transfers, concurrency, SIGKILL restart persistence, and /dashboard checks)"
+    },
+    {
+      "name": "populated_multi_ecosystem_and_as_of_parallel_probe",
+      "command": "python3 mandates/tools/crash_parallel_probe.py parallel --setup-cmd \"/home/factory/starfield-buildathon-2026/.venv/bin/python stage-3/tests_blackbox/seed_populated.py --base-url http://127.0.0.1:18093\" --url http://127.0.0.1:18093/summary --extra-url \"http://127.0.0.1:18093/summary?as_of=10\" --extra-url \"http://127.0.0.1:18093/summary?as_of=15\" --extra-url \"http://127.0.0.1:18093/exposures?limit=100\" --extra-url \"http://127.0.0.1:18093/exposures?as_of=10&limit=100\" --extra-url \"http://127.0.0.1:18093/exposures?ecosystem=wren&as_of=15&limit=100\" --extra-url \"http://127.0.0.1:18093/exposures?ecosystem=heron&limit=100\" --extra-url \"http://127.0.0.1:18093/exposures?ecosystem=crane&limit=100\" --extra-url \"http://127.0.0.1:18093/exposures?ecosystem=plain&limit=100\" --extra-url http://127.0.0.1:18093/deployments/d-000 --extra-url \"http://127.0.0.1:18093/deployments/d-000?as_of=10\" --header \"Authorization: Bearer tok-ops\" --requests 200 --concurrency 50 --timeout 2.0 --max-ms 1000 --p99-ms 1000",
+      "exit_code": 0,
+      "summary": "200/200 HTTP 200 on populated 2,160-exposure Stage 3 multi-ecosystem fleet (2-vCPU/3GiB container), error_count=0, elapsed=0.259s, p50=31.87ms, p95=60.45ms, p99=71.02ms, max=76.97ms (<= 1000ms limit)"
+    },
+    {
+      "name": "concurrent_writes_and_idempotency_probe",
+      "command": "16-thread concurrent POST /freezes (8 duplicate Idempotency-Key pairs) + 4 concurrent same-day POST /plans (day 16) on populated s3-verify (--cpus=2 --memory=3g)",
+      "exit_code": 0,
+      "summary": "CONCURRENT_WRITES_OK: 16x 201 on /freezes with identical response bodies across all 8 duplicate Idempotency-Key pairs; 4 concurrent same-day /plans returned [201, 409, 409, 409] (already_planned) with zero 500s"
+    },
+    {
+      "name": "populated_sigkill_restart_and_as_of_persistence_probe",
+      "command": "7-endpoint current + historical as_of equality check across docker kill/start + python3 mandates/tools/crash_parallel_probe.py restart --health-url http://127.0.0.1:18093/health --state-url \"http://127.0.0.1:18093/exposures?as_of=10&limit=500\" --header \"Authorization: Bearer tok-ops\" --restart-cmd \"docker kill s3-verify && docker start s3-verify\" --wait-timeout 60",
+      "exit_code": 0,
+      "summary": "All 7 current & historical as_of endpoints (/summary, /summary?as_of=10, /summary?as_of=15, /exposures?limit=500, /exposures?as_of=10&limit=500, /deployments/d-000, /deployments/d-000?as_of=10) identical after SIGKILL (recovery_ms=1437.6ms); crash_parallel_probe restart ok=true, state_preserved=true, recovery_ms=1401.53ms"
+    },
+    {
+      "name": "offline_network_none_smoke",
+      "command": "docker run --rm -i --network none stage3-integrated:289d2563 (python -m app.main; GET /health, /dashboard, /ui/static/js/main.js, /ui/static/js/views/history.js, /ui/static/js/views/publish.js)",
+      "exit_code": 0,
+      "summary": "All 5 endpoints returned HTTP 200 offline under --network none (/health 15B, /dashboard 5665B with dashboard-token, main.js 3150B, history.js 4858B, publish.js 4250B)"
+    },
+    {
+      "name": "optimizer_latency_fuzz_and_held_out_verification",
+      "command": "Verified zero stage-3/app/ diff since measured_at_commit a99e1cc666fe06d1c14afdcdd574fa6951129392; live HTTP stage-3/tests/populate.py against --cpus=2 --memory=3g container; stress.py fuzz 5000 & volume; bench.py held start bundle --seeds 2",
+      "exit_code": 0,
+      "summary": "Zero stage-3/app/ diff between results.json measured_at_commit a99e1cc6 and integrated 289d2563. Live HTTP populate.py (180 max-volume days, --cpus=2 --memory=3g): slowest POST /plans 541ms (MEM 420.4MiB/3GiB, 0 planner errors). stress.py fuzz 5000: 0 failures. Single-ecosystem 30-pkg chain: 0.71ms (slots=30, 0 violations); mild_slots1000: median 502.2ms; one_chain30x30_d300_slots30: 99.6ms. bench.py held start bundle --seeds 2 across all 3 world_3.PROFILES x 2 sizes: mean 79.04, worst 69.69, 0 violations (full 20-seed results.json: mean 77.14, worst 59.37, 0 violations vs 0.00 starting policy)"
+    },
+    {
+      "name": "stage_isolation_and_artifact_hygiene",
+      "command": "git diff --stat stage-1-final..289d2563 -- stage-1/ && git diff --stat stage-2-final..289d2563 -- stage-2/ && git ls-tree -r 289d2563 && git grep -i 'stage-4\\|stage_4\\|world_4' 289d2563 -- stage-3/",
+      "exit_code": 0,
+      "summary": "stage-1/ byte-identical to stage-1-final; stage-2/ byte-identical to stage-2-final; stage-3/RUN.md matches stage-3/ (exposure-stage-3, -e PORT=8080, DATA_DIR=/data, POST /_test/import); zero symlinks, submodules, nested .git dirs, DB/credential files, or stage-4 references in stage-3/"
+    }
+  ],
+  "ui_check": {
+    "status": "PASS",
+    "tool": "Playwright Chromium (stage-3/tests_ui/verify_ui.py + independent populated /dashboard spec audit)",
+    "viewports_tested": [
+      "375x812 (mobile, light & dark)",
+      "768x1024 (tablet, light & dark)",
+      "1440x900 (desktop, light & dark)"
+    ],
+    "console_errors": 0,
+    "page_errors": 0,
+    "failed_requests": 0,
+    "external_requests": 0,
+    "horizontal_overflow_px": 0,
+    "screenshots_verified": 138,
+    "summary": "All 6 viewport/theme combinations in stage-3/tests_ui/verify_ui.py passed (138 screenshots; 0 console errors, 0 failed requests, 0 overflow; covers Stage 3 via, requires publish, and as_of history views plus /dashboard continuity). Independent Playwright /dashboard audit at 375x812 and 1440x900 on populated 2,160-exposure Stage 3 fleet verified pre-open hiding (0 API calls, 0 rows), bad-token dashboard-error, valid-token plain-integer summary metrics (summary-risk=2307480, summary-open-exposures=2160, summary-overdue=299, summary-exploited-open=450, summary-day=15), 50-row cap, exposures-ecosystem filtering, dashboard-refresh, offline --network none serving, and 0 console/page/network/overflow issues."
+  },
+  "issues": [],
+  "notes": [
+    "All 4 Stage 3 seat branches (seat/tester @ 6a92b45d, seat/builder-core @ 8da04ab6, seat/builder-ui @ 0a8dcf3b, seat/optimizer @ 1994409a after resolving initial latency rejection) passed Phase 1 branch review and were integrated cleanly via --no-ff into main @ 289d2563fe3718d6d0acc923f8314f29267dd7f6.",
+    "Stage 3 optimizer achieves 77.14 mean / 59.37 worst score on held-out seeds 5000-5019 across all 3 world_3.PROFILES x 2 sizes (independent 2-seed check: 79.04 mean / 69.69 worst) with 0 violations and 541ms slowest live HTTP POST /plans across 180 max-volume days on 2 vCPU / 3 GiB.",
+    "Non-blocking observation: on extreme synthetic adversarial stress shapes with 10 tight requirements on every release (stress.py dense/chain), plan_day runs in 771–1,217ms on 2 vCPU, matching or beating the Stage 3 starting policy baseline (740–1,370ms) on the same container while staying well below 1,000ms on all §2 max-volume harness, populate.py, mild/loose, and 30-package chain workloads."
+  ]
+}

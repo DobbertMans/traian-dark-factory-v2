@@ -1,15 +1,22 @@
 # Stage 3 Status — lead
 
 - **Stage:** Stage 3 (Track: `exposure`)
-- **State:** IN PROGRESS — Phase 1 (`tester`, `builder-core`, `builder-ui` merged; `seat/optimizer` Rejection #1 — merge held pending fix & re-review)
+- **State:** CLOSED — ACCEPTED (`stages/stage-3/verdict.json`, `seat/reviewer @ 24c01fc1c86a091eb95ebc2a79597ab6f55410ac`)
 - **Seed:** Copied frozen `stage-2/` → `stage-3/` on `main @ 3008759d91f46e87c2829d7dcc004517d49a8430`
 - **Merged into `main`:**
   - `stages/stage-3/requirements.json` (48 clauses: `tester` 14 + `reviewer` 34; `REV-S3-023` aligned to spec)
   - `seat/tester @ 6a92b45d722da3e949949ffc67f52e2fe51cba40` (Stage 3 black-box suite, 27 tests, `BRANCH_ACCEPT`)
   - `seat/builder-core @ 8da04ab6abbd5faf3c251b386defbc46159d0d5a` (Stage 3 core + starting policy bootstrap + `RUN.md`, 624/624 unit & 27/27 live black-box PASS, `BRANCH_ACCEPT`)
   - `seat/builder-ui @ 0a8dcf3b527fc8dea4444ff6418f06c75b60d1c4` (Stage 3 UI evolutions + `/dashboard` continuity, 6/6 Playwright PASS, `BRANCH_ACCEPT`)
+  - `seat/optimizer @ 1994409aa856b5ffd9a4a8ae8acbf24578d7dc1e` (Stage 3 planner + `planner_lib/` + `bench/` + `results.json`, 624/624 unit, 5000 fuzz 0 failures, 2-vCPU latency PASS, `BRANCH_ACCEPT`; merged at `eb63ef6ec9f8d6ef78d8296993814cbef75e54e3`)
+  - `seat/reviewer @ 24c01fc1c86a091eb95ebc2a79597ab6f55410ac` (Stage 3 integrated `ACCEPT` verdict in `stages/stage-3/verdict.json`)
 - **Ownership Transfer:** `stage-3/app/planner.py` and `stage-3/app/planner_lib/` are exclusively owned by `optimizer`; `stage-3/app/timeline.py` and `stage-3/app/reachability.py` belong to `builder-core`.
-- **Frozen:** `stage-1/` and `stage-2/` are permanently frozen and must never be modified.
-- **Stage Isolation:** Stage 4 specifications, tests, and simulators remain strictly unopened until `stage-3-final` is accepted, tagged, and pushed.
-- **Rejections:** `seat/optimizer`: 1/3 (`b48c5674b030df1cbf5d7647828a1842d5e3cd5b` rejected by `reviewer @ 4c743a75d2f876c199586139649d00e065b1c6c0` on 2-vCPU latency: O(2^|need|) in `best_slots()` and unbounded `choose()`/`settle()` loop on max-volume `populate.py` and `stress.py volume`).
-- **Waiting On:** `seat/optimizer` latency fixes + refreshed `stage-3/bench/results.json` and `reviewer` re-review (`BRANCH_ACCEPT`), then merge into `main` and Phase 2 integrated verification.
+- **Frozen:** `stage-1/`, `stage-2/`, and `stage-3/` (at `stage-3-final`) are permanently frozen and must never be modified.
+- **Rejections:** `seat/optimizer`: 1/3 (`b48c5674b030df1cbf5d7647828a1842d5e3cd5b` rejected by `reviewer @ 4c743a75d2f876c199586139649d00e065b1c6c0`; fixed and accepted at `1994409aa856b5ffd9a4a8ae8acbf24578d7dc1e`).
+- **Integrated Verification Summary (`main @ 289d2563fe3718d6d0acc923f8314f29267dd7f6`):**
+  - `check_stage.py --stage 3 --mode isolated`: PASS (`stage 1: 8/8`, `stage 2: 12/12`, `stage 3: 6/6`, `stage 4: fail redacted`, `highest_contiguous: 3`, `overshoot: null`, 0 leaks, 0 fabrications).
+  - `pytest stage-3/tests`: 624 passed; `stage-3/tests_blackbox/run_blackbox.py`: 27/27 OK (with live Stage 1 & Stage 2 transfers + SIGKILL).
+  - Populated + `as_of` parallel probe: 200/200, p99 `71.02 ms`, max `76.97 ms`; concurrent writes & SIGKILL persistence PASS.
+  - Playwright UI (`verify_ui.py` 6/6, 138 shots + `/dashboard` audit + `--network none`): PASS.
+  - Optimizer 2-vCPU live `populate.py` slowest `POST /plans`: `541 ms`; held-out `results.json` mean `77.14`, worst `59.37`, 0 violations.
+- **Next:** Tag `stage-3-final`, push `main` and tag, then open Stage 4.
