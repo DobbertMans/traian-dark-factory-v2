@@ -88,6 +88,8 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         error = page.get_by_test_id("dashboard-error")
         select = page.get_by_test_id("exposures-ecosystem")
 
+        api_calls: list[str] = []
+        page.on("request", lambda r: r.resource_type == "fetch" and api_calls.append(r.url))
         page.goto(base + "/dashboard")
         for locator in (token, open_button, refresh, select, page.get_by_test_id("exposures")):
             expect(locator).to_be_visible()
@@ -100,7 +102,9 @@ def check(base: str, shots: pathlib.Path, label: str, scheme: str) -> list[str]:
         select.select_option("heron")
         expect(error).to_be_hidden()
         select.select_option("")
-        expect(page.locator("#health")).to_contain_text("Service ready")
+        page.wait_for_load_state("networkidle")
+        if api_calls:
+            problems.append(f"API calls before the dashboard was opened: {api_calls}")
         shot("01-initial")
 
         expected_status.update({401, 403})

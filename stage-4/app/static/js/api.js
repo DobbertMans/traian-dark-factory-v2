@@ -92,7 +92,6 @@ export function createApi(token) {
   }
 
   return {
-    health: () => request("/health"),
     summary: ({ asOf, known } = {}) => request(`/summary${past(asOf, known)}`),
     exposures: ({ deploymentId, ecosystem, asOf, known, limit, after } = {}) => {
       const query = new URLSearchParams();
