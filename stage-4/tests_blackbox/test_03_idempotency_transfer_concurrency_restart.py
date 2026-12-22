@@ -65,6 +65,23 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             ).status,
             201,
         )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/advisories",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={
+                    "advisory_id": "A2",
+                    "package": "libz",
+                    "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}],
+                    "severity": 50,
+                    "likelihood": 100,
+                    "day": 0,
+                },
+            ).status,
+            201,
+        )
 
         # Scan d1 on day 0 with libz@1.0.0 so A1 is open for POST /acceptances idempotency check
         self.assertEqual(
@@ -84,7 +101,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "tok-feed",
                 "/advisories",
                 {
-                    "advisory_id": "A2",
+                    "advisory_id": "A3",
                     "package": "libz",
                     "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}],
                     "severity": 50,
@@ -753,6 +770,16 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 5}),
                 422,
                 "validation_failed",
+            )
+            assert_error(
+                self,
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6, "known": 5}),
+                422,
+                "validation_failed",
+            )
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6, "known": 6}).status,
+                200,
             )
         elif s2_file:
             doc2 = json.loads(pathlib.Path(s2_file).read_text(encoding="utf-8"))

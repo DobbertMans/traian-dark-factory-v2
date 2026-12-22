@@ -237,20 +237,22 @@ class TestStage4RevisionsLateScansAcceptances(unittest.TestCase):
             json_body={"day": 8},
         )
         self.assertEqual(wd.status, 200, wd.text)
+        expected_wd_adv = {
+            "advisory_id": "A-W",
+            "ecosystem": "wren",
+            "package": "libz",
+            "ranges": both_ranges,
+            "severity": 92,
+            "likelihood": 200,
+            "published_day": 2,
+            "exploited_day": None,
+            "amended_day": 7,
+            "withdrawn_day": 8,
+        }
+        self.assertEqual(wd.json()["advisory"], expected_wd_adv)
         self.assertEqual(
-            wd.json()["advisory"],
-            {
-                "advisory_id": "A-W",
-                "ecosystem": "wren",
-                "package": "libz",
-                "ranges": both_ranges,
-                "severity": 92,
-                "likelihood": 200,
-                "published_day": 2,
-                "exploited_day": None,
-                "amended_day": 7,
-                "withdrawn_day": 8,
-            },
+            self.client.request("GET", "/advisories/A-W", token="tok-ops").json()["advisory"],
+            expected_wd_adv,
         )
         self.assertEqual(self.client.request("GET", "/exposures", token="tok-ops").json()["exposures"], [])
         self.assertEqual(
@@ -298,6 +300,7 @@ class TestStage4RevisionsLateScansAcceptances(unittest.TestCase):
 
     def test_exploits_found_late_since_validation_and_bitemporal_visibility(self) -> None:
         self._release("libz", "1.0.0", 0)
+        self._advisory("A-ZERO", "pkg-zero", [{"introduced": "1.0.0", "fixed": "2.0.0"}], severity=40, day=0)
         self._advisory("A-LATE", "libz", [{"introduced": "1.0.0", "fixed": "2.0.0"}], severity=60, day=5)
         self._scan("d1", 5, [{"package": "libz", "version": "1.0.0"}])
 
@@ -380,8 +383,7 @@ class TestStage4RevisionsLateScansAcceptances(unittest.TestCase):
         ).json()["exposures"][0]
         self.assertTrue(exp_k25["exploited"])
 
-        # since == published_day boundary (including day 0)
-        self._advisory("A-ZERO", "libz", [{"introduced": "1.0.0", "fixed": "2.0.0"}], severity=40, day=0)
+        # since == published_day boundary (including day 0) and since == day boundary
         r_zero = self.client.request(
             "POST",
             "/advisories/A-ZERO/exploited",
@@ -389,8 +391,18 @@ class TestStage4RevisionsLateScansAcceptances(unittest.TestCase):
             idempotency_key=new_key(),
             json_body={"day": 25, "since": 0},
         )
-        self.assertEqual(r_zero.status, 200)
+        self.assertEqual(r_zero.status, 200, r_zero.text)
         self.assertEqual(r_zero.json()["advisory"]["exploited_day"], 0)
+        self._advisory("A-EQ", "libz", [{"introduced": "1.0.0", "fixed": "2.0.0"}], severity=40, day=25)
+        r_eq = self.client.request(
+            "POST",
+            "/advisories/A-EQ/exploited",
+            token="tok-feed",
+            idempotency_key=new_key(),
+            json_body={"day": 25, "since": 25},
+        )
+        self.assertEqual(r_eq.status, 200, r_eq.text)
+        self.assertEqual(r_eq.json()["advisory"]["exploited_day"], 25)
 
     def test_moment_ordered_timeline_and_dynamic_fix_by(self) -> None:
         self._release("libz", "1.0.0", 0)
@@ -916,6 +928,27 @@ class TestStage4RevisionsLateScansAcceptances(unittest.TestCase):
             expected_weight(criticality=3, severity=90, exploited_day=2, fix_by=8, day=15)
             + expected_weight(criticality=2, severity=90, exploited_day=2, fix_by=8, day=15),
         )
+
+        # Single-day acceptance boundary (until == day): accepted on day 15, expired on day 16
+        acc_one = self.client.request(
+            "POST",
+            "/acceptances",
+            token="tok-ops",
+            idempotency_key=new_key(),
+            json_body={"deployment_id": "d3", "advisory_id": "A1", "until": 15, "day": 15},
+        )
+        self.assertEqual(acc_one.status, 201, acc_one.text)
+        e_d3_15 = self.client.request(
+            "GET", "/exposures", token="tok-ops", query={"deployment_id": "d3"}
+        ).json()["exposures"][0]
+        self.assertEqual(e_d3_15["accepted_until"], 15)
+        self.assertFalse(e_d3_15["overdue"])
+        self._release("tick", "1.0.3", 16)
+        e_d3_16 = self.client.request(
+            "GET", "/exposures", token="tok-ops", query={"deployment_id": "d3"}
+        ).json()["exposures"][0]
+        self.assertIsNone(e_d3_16["accepted_until"])
+        self.assertTrue(e_d3_16["overdue"])
 
         # Plan on day 17 (17 % 7 == 3 -> d1 in window; acceptance expired): Rule 4 now requires closing d1/A1!
         p17 = self.client.request(

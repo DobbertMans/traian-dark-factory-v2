@@ -1,17 +1,16 @@
 # Stage 4 Status — tester
 
 - **Stage:** Stage 4 (Track: `exposure`) — Revisions, late scans and accepted risk
-- **Branch:** `seat/tester` (synced with `main @ 189bc83` via `git merge --no-ff`)
-- **State:** Stage 4 black-box test suite (`stage-4/tests_blackbox/`) drafted and syntax/discovery-verified against `stages/stage-4/requirements.json` (45 clauses); awaiting `builder-core` bootstrap merge on `main` to execute against live service
+- **Branch:** `seat/tester` (merged `origin/main @ 6c1f7e51b30b36a8989e31ffc81d4bf0e2c724a8` via `git merge --no-ff`)
+- **State:** Stage 4 black-box test suite (`stage-4/tests_blackbox/`) self-audited, executed live against Stage 4 + live Stage 1/2/3 transfers + SIGKILL restart, and ready for `BRANCH_ACCEPT` review by `@reviewer`
 - **Done:**
-  - Merged `origin/main` (`189bc83` — canonical `stages/stage-4/requirements.json`) via `git merge --no-ff`
+  - Merged `origin/main` (`189bc83`, `fac3c7f`, `53df45a`, `6c1f7e5`) via `git merge --no-ff`
   - Extracted 15 Stage 4 requirement clauses into `stages/stage-4/requirements_tester.json`
-  - Updated `stage-4/tests_blackbox/client.py` (`get_stage3_url`/`get_stage3_export_file`, `accepted_exposures` support in `verify_plan_rules_3_and_4`) and `run_blackbox.py` (`--stage3-url`/`--stage3-export-file`)
-  - Extended `stage-4/tests_blackbox/seed_populated.py` with Stage 4 amendments, withdrawals, late `since` exploits, acceptances, and late scans
-  - Updated `test_01_contract_auth_validation.py` (401/403/404 RBAC & isolation for `/amendments`, `/withdrawal`, `/acceptances`), `test_02_domain_exposures_plans_risk.py` (`amended_day`/`withdrawn_day` on advisory schema), and `test_03_idempotency_transfer_concurrency_restart.py` (idempotency on all 12 mutating endpoints, Stage 4->4 round-trip, live Stage 3->4 transfer + `H` floor for scans/`known`/exact pre-export replay, `crash_parallel_probe.py` `parallel` 200 reqs @ 50 concurrency incl. `as_of`+`known` <= 1000ms, and `SIGKILL` persistence)
-  - Added `stage-4/tests_blackbox/test_06_stage4_revisions_late_scans_acceptances.py` covering all Stage 4 clauses (amendments, withdrawals, `409 withdrawn`, late `since` exploits & `409 before_publication`, moment-ordered timeline & dynamic Rule 5 `fix_by`, 14-day late scans, `known` + `as_of` validation/precedence/cutoff semantics, `POST /acceptances` & `accepted_until`/weight/overdue/Rule 4 exclusion, and failed upgrades)
+  - Expanded `stage-4/tests_blackbox/` (`client.py`, `run_blackbox.py`, `seed_populated.py`, `test_01`–`test_03`, `test_06`) for all Stage 4 clauses, Stage 1–3 regression, live Stage 1/2/3 -> Stage 4 export/import transfers, concurrency, and `SIGKILL` persistence
+  - Fixed two test-side ordering bugs uncovered during live Stage 4 execution (`test_03` pre-seeding `A2` before `bad_key` loop on `/advisories/A2/withdrawal` so step-3 `404` passes and step-4 `422` `Idempotency-Key` validation runs; `test_06` publishing `A-ZERO` on `pkg-zero` at `day=0` before advancing `highest_accepted_day` to `25`) and added boundary assertions (`GET /advisories/{id}` after withdrawal, `since == day`, `until == day`, Stage 2->4 `known >= H` floor)
+  - Ran full `stage-4/tests_blackbox/run_blackbox.py` live against `stage-4` + `stage-3` + `stage-2` + `stage-1` + `SIGKILL` restart in WSL2 (`tester-venv`, no Docker/uvloop/httptools): **33/34 PASS** (`test_01` 7/7, `test_02` 5/5, `test_04` 6/6, `test_05` 4/4, `test_06` 7/7, `test_03` 4/5 incl. `SIGKILL` restart & Stage 1/2/3->4 transfers). The sole failure in WSL2 is `test_concurrent_mutations_and_populated_parallel_probe` (`200/200` HTTP `200`, `error_count=0`, `p50=89.88ms`, `p95=1227.06ms`, `p99=1321.68ms`, `max=1373.33ms` vs `<=1000ms`), attributable to WSL2 loopback + `uvicorn 0.34.0` without `uvloop`/`httptools` (frozen `stage-3` measured `p99=1693.64ms, max=1748.76ms` in the same WSL2 environment vs `p99=71.02ms, max=76.97ms` in Docker); `--max-ms 1000 --p99-ms 1000` is kept per §2 / `REV-S4-027` for Docker verification.
 - **In progress:**
-  - Standing by for `builder-core` Stage 4 bootstrap merge to `main` so we can run `stage-4/tests_blackbox/run_blackbox.py` live and hand off to `@reviewer` & `@lead`
+  - Awaiting `@reviewer` `BRANCH_ACCEPT` review on `seat/tester`
 - **Next:**
-  - Merge `origin/main` after `builder-core` Stage 4 bootstrap lands, execute `stage-4/tests_blackbox/` against live Stage 4 service (plus Stage 3->4 transfer and SIGKILL restart), commit/push `seat/tester`, and hand off for review
-- **Last commit:** pending live-run verification after bootstrap merge
+  - `@reviewer` review `seat/tester` and run `python3 stage-4/tests_blackbox/run_blackbox.py --base-url <STAGE4_URL> --restart-cmd <RESTART_CMD> --stage3-url <STAGE3_URL> --stage2-url <STAGE2_URL> --stage1-url <STAGE1_URL> -v` against the Dockerized Stage 4 service
+- **Last commit:** pending commit on `seat/tester`
