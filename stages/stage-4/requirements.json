@@ -289,10 +289,11 @@
       "category": "late_scans",
       "requirement": "POST /deployments/{deployment_id}/scans accepts a day up to 14 lower than the highest accepted day (day >= max(0, highest_day - 14)); any lower day returns 409 stale_time. Every other dated request keeps §3's strict monotonic rule.",
       "acceptance_criteria": [
-        "When highest_day is 20, POST /deployments/{id}/scans with day=6 (20 - 14) succeeds (201), while day=5 returns 409 stale_time.",
+        "When highest_day is 20, POST /deployments/{id}/scans with day=6 (20 - 14) succeeds (200), while day=5 returns 409 stale_time.",
         "A late scan with day < highest_day does not lower highest_day.",
         "All other mutating requests (releases, advisories, amendments, withdrawal, exploited, yanks, freezes, changes, plans, acceptances) still return 409 stale_time for any day < highest_day."
-      ]
+      ],
+      "spec_reconciliation": "Aligned to Stage 1 §8: POST /deployments/{deployment_id}/scans returns 200 with deployment object."
     },
     {
       "source": "reviewer",
