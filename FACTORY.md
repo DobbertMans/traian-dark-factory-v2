@@ -158,7 +158,7 @@ These are percentage points of each account's weekly Gemini limit, from `agy usa
 
 `usage.json` merges the output of `harness usage` from each Claude Code seat's computer. It does not include builder-ui yet.
 
-**Cost:** the mandates list the plan behind each seat: Claude Pro for the three Claude Code seats and Google AI Pro for the three Antigravity seats. The list-price equivalent is pending the remaining token counts.
+**Cost:** the mandates list the plan behind each seat: Claude Pro for the three Claude Code seats and Google AI Pro for the three Antigravity seats. At Anthropic's list prices the tokens would cost $21.25 for builder-core and $15.05 for the optimizer, using the 5-minute cache-write rate as `harness usage` does. builder-ui is pending. `harness usage` has no price for the 5.6 models and shows them as unpriced.
 
 Antigravity does not write logs that `harness usage` can read, so those seats are reported as quota used.
 
