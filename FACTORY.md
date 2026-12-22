@@ -2,7 +2,7 @@
 
 Six coding-agent seats in one Band Desktop room build a multi-stage software project from a single human message. This file explains how the factory works, how to stand it up, what it cost, what it caught, and where it is weak.
 
-**Result:** four of four stages accepted in one run, with one human message (the dispatch) and 10 h 54 min 54 s from the first to the last seat message. All 32 shipped checks passed in isolated mode.
+**Result:** four of four stages accepted in one run, with one human message (the dispatch) and 10 h 59 min 18 s from the first to the last seat entry in `room.json`. All 32 shipped checks passed in isolated mode.
 
 Times are UTC. Figures come from `room.json`, the Git history, `stages/stage-N/verdict.json` and `stage-N/bench/results.json`.
 
@@ -114,9 +114,9 @@ We ran the factory once before, audited the result, changed the mandates, and st
 | Static UI source, Stage 4 | 303 lines, 2 files | 2,219 lines, 26 files |
 | Reviewer's share of tool calls | 48% | 26% |
 | Lead and reviewer share of commits | 62% | 44% |
-| Delivery time | 7 h 36 min | 10 h 55 min |
+| Delivery time | 7 h 40 min | 10 h 59 min |
 
-The two runs used different seeds, so read the score change as a direction, not an exact gain.
+The two runs used different seeds, and the Claude seats moved from the 5.5 models to the 5.6 models. Read the score change as a direction, not as a gain the mandates alone produced.
 
 | Weakness in Run 1 | Change to the mandates |
 |---|---|
@@ -138,9 +138,9 @@ The two runs used different seeds, so read the score change as a direction, not 
 ## 7. Time, tokens and cost
 
 - **Dispatch:** 21 Dec 21:43:39
-- **First seat message:** 21:48:23
-- **Last seat message:** 22 Dec 08:43:17
-- **Delivery time:** 10 h 54 min 54 s
+- **First seat entry:** 21:44:08 (first chat message 21:48:23)
+- **Last seat entry:** 22 Dec 08:43:26 (last chat message 08:43:17)
+- **Delivery time:** 10 h 59 min 18 s counting every seat entry, tool calls included (10 h 54 min 54 s between chat messages)
 
 | Seat | Model | Input | Cache write | Cache read | Output |
 |---|---|---:|---:|---:|---:|
@@ -148,23 +148,25 @@ The two runs used different seeds, so read the score change as a direction, not 
 | builder-ui | `claude-sonnet-5-6` | 378 | 943,733 | 31,489,511 | 176,155 |
 | optimizer | `claude-sonnet-5-6` | 772 | 1,041,140 | 77,514,511 | 469,594 |
 
-| Seat | Model | Quota before | Quota after | Used |
-|---|---|---:|---:|---:|
-| lead | `gemini-4-neon-high` | 76.1% left | 61.1% left | 15.0 points |
-| reviewer | `gemini-4-neon-high` | 41.9% left | 16.8% left | 25.1 points |
-| tester | `gemini-4-hydrogen-high` | not recorded | not recorded | not recorded |
+| Seat | Model | Quota before | Quota after | Used | Active time |
+|---|---|---:|---:|---:|---:|
+| lead | `gemini-4-neon-high` | 76.1% left | 61.1% left | 15.0 points | 2 h 36 min |
+| reviewer | `gemini-4-neon-high` | 41.9% left | 16.8% left | 25.1 points | 3 h 48 min |
+| tester | `gemini-4-hydrogen-high` | not recorded | not recorded | not recorded | 1 h 17 min |
+
+Active time adds up the gaps shorter than 10 minutes between a seat's consecutive entries in `room.json`, so a command that ran longer is left out. By the same measure builder-core was active 1 h 39 min, builder-ui 1 h 25 min and the optimizer 7 h 48 min.
 
 These are percentage points of each account's weekly Gemini limit, from `agy usage --json`. The snapshots were taken some time before the dispatch and several hours after the run, so they are upper limits for the run itself.
 
 `usage.json` merges the output of `harness usage` from each Claude Code seat's computer. The two Sonnet seats are added together there; the table above shows them separately.
 
-**Cost:** the mandates list the plan behind each seat: Claude Pro for the three Claude Code seats and Google AI Pro for the three Antigravity seats. At Anthropic's list prices the tokens would cost **$43.58**: $21.25 for builder-core, $15.05 for the optimizer and $7.27 for builder-ui, using the 5-minute cache-write rate as `harness usage` does. `harness usage` has no price for the 5.6 models and shows them as unpriced.
+**Cost:** every seat ran on a subscription, Claude Pro for each of the three Claude Code seats and Google AI Pro for each of the three Antigravity seats. No seat was billed per token. At Anthropic's list prices the tokens would cost **$43.58**: $21.25 for builder-core, $15.05 for the optimizer and $7.27 for builder-ui, using the 5-minute cache-write rate as `harness usage` does. `harness usage` has no price for the 5.6 models and shows them as unpriced.
 
 Antigravity does not write logs that `harness usage` can read, so those seats are reported as quota used.
 
 ## 8. Stand it up yourself
 
-**You need:** Band Desktop, Claude Code, Antigravity, Git, Python 3.12+, and Docker for the reviewer and the three code-writing seats. Our seats ran on separate computers. The mandates assume each seat has its own clone.
+**You need:** Band Desktop, Claude Code, Antigravity, Git, Python 3.12+, and Docker for the reviewer and the three code-writing seats. Our seats ran on separate computers: the Claude Code seats on macOS, `lead` and `tester` on Windows, and `reviewer` on Windows with its repository in WSL Ubuntu. The commands below are for macOS, Linux or WSL. The mandates assume each seat has its own clone.
 
 1. **Create an empty result repository** containing only `mandates/`. Change the `Model:` lines to what you will run, then freeze them:
    ```sh
@@ -192,10 +194,17 @@ Antigravity does not write logs that `harness usage` can read, so those seats ar
      "enabledPlugins": { "band-peer@jam": false }
    }
    ```
-4. **Antigravity seats:** set the working directory to `~/seats/<seat>`, not `repo`, and copy the mandate there as a plain file:
+4. **Antigravity seats:** sign in with a Google AI Pro account. In Band Desktop, open the seat's **Runtime** tab and set:
+   - **Runtime:** Antigravity (ACP)
+   - **Custom command:** `agy_acp_server.par`
+   - **Working directory:** `~/seats/<seat>`, not `repo` (for a seat in WSL, the `\\wsl.localhost\Ubuntu\home\...` path)
+   - **Session name:** the seat's name
+
+   Add no skill sources. Then copy the mandate into the working directory as a plain file:
    ```sh
    cp repo/mandates/<seat>.md AGENTS.md
    ```
+   Inside a run, the seat reads and sends room messages with the `band` command line (`band --profile default --session <seat> ...`).
 5. **Allow unattended work.** Set each seat to run without permission prompts and turn off "Room owners can approve permission asks". Do this only on an isolated user or machine.
 6. **Test each seat in a throwaway room.** Ask it to quote its `Model:` line and handoff rule, then remove it from that room.
 7. **Open a new room, add the six seats, and send one dispatch.** This was ours, with the lead's internal id shown as `@lead`:

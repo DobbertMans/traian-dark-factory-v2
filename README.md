@@ -9,7 +9,7 @@ Six AI coding agents in one Band Desktop room built this service from a single h
 ## Results
 
 - All four stage folders claim their stage in the event harness's isolated mode, on a fresh clone: 32 of 32 shipped checks for `stage-4/`.
-- One human message, then no intervention. Delivery took 10 h 54 min 54 s.
+- One human message, then no intervention. Delivery took 10 h 59 min.
 - The reviewer rejected work three times. Each problem was fixed by the seat that owned it.
 
 Details, costs and known limitations are in [FACTORY.md](FACTORY.md).
