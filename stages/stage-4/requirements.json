@@ -8,7 +8,7 @@
       "count": 15
     },
     "reviewer": {
-      "commit": "29f819b0c8d7868df154a0765766dbfddafbddc6",
+      "commit": "19a7be123b6eaac38166f86e410bc869adfdfc39",
       "file": "stages/stage-4/requirements_reviewer.json",
       "count": 30
     }
@@ -125,7 +125,8 @@
       "section": "Upgrades",
       "category": "state_transfer",
       "rule": "Stage-3 to Stage-4 import, scan/known floor, exact replay, and SIGKILL persistence",
-      "details": "POST /_test/import accepts Stage-4 exports and Stage-3 exports returning 204 (invalid/foreign document -> 422 validation_failed leaving state untouched). Imported Stage-3 advisories have amended_day: null and withdrawn_day: null, there are no acceptances, and the quarter continues from where the export left it with exact replay of pre-export §12 responses. After importing a Stage-3 export whose highest recorded day is H, any scan with day < H returns 409 stale_time, and known (as well as as_of) must be >= H (earlier -> 422 validation_failed). All Stage 4 state survives GET /_test/export -> POST /_test/import round-trips and SIGKILL restarts."
+      "details": "POST /_test/import accepts Stage-4 exports and Stage-3 exports returning 204 (invalid/foreign document -> 422 validation_failed leaving state untouched). Imported Stage-3 advisories have amended_day: null and withdrawn_day: null, there are no acceptances, and the quarter continues from where the export left it with exact replay of pre-export §12 responses. After importing a Stage-3 export whose highest recorded day is H, any scan with day < H returns 409 stale_time, and known (as well as as_of) must be >= H (earlier -> 422 validation_failed). All Stage 4 state survives GET /_test/export -> POST /_test/import round-trips and SIGKILL restarts.",
+      "spec_reconciliation": "Aligned to Stage 4 Upgrades vs Stage 3 Upgrades: after importing a Stage-3 export with highest day H, only scans with day < H (409 stale_time) and known < H (422 validation_failed) are barred; as_of < H remains readable down to the Stage-3 export floor (whereas Stage-1/Stage-2 exports still bar as_of < H per Stage 3 Upgrades)."
     },
     {
       "source": "tester",
@@ -204,7 +205,8 @@
       "requirement": "Every advisory record returned by the API shows its current ranges and severity and always carries amended_day (day of its last amendment, or null) and withdrawn_day (day of its withdrawal, or null).",
       "acceptance_criteria": [
         "POST /advisories returns amended_day: null and withdrawn_day: null.",
-        "POST /advisories/{id}/amendments returns updated ranges/severity, amended_day equal to the amendment's day, and withdrawn_day: null.",
+        "GET /advisories/{id} returns current ranges/severity alongside amended_day (or null) and withdrawn_day (or null).",
+        "POST /advisories/{id}/amendments returns updated ranges/severity (severity 0..100, 1..10 ranges), amended_day equal to the amendment's day, and withdrawn_day: null.",
         "POST /advisories/{id}/withdrawal returns current ranges/severity, preserved amended_day (or null), and withdrawn_day equal to the withdrawal's day.",
         "POST /advisories/{id}/exploited returns current ranges/severity, preserved amended_day, and withdrawn_day: null."
       ]
@@ -264,7 +266,7 @@
       "category": "timeline",
       "requirement": "Restated Rule 5: an exposure's fix_by is opened_day plus the §9 SLA days for the advisory's severity on the day read (highest accepted day for current reads, or as_of for historical reads).",
       "acceptance_criteria": [
-        "Amending an advisory's severity (e.g., 50 -> 90, changing §9 SLA from +30 to +3 days) on day D updates fix_by (and overdue/OVERDUE_FACTOR) for open exposures when read on days >= D.",
+        "Amending an advisory's severity (e.g., 50 -> 90, changing §9 SLA from +90 to +7 days; §9 bands: >=90: +7, 70..89: +30, 40..69: +90, <40: +180) on day D updates fix_by (and overdue/OVERDUE_FACTOR) for open exposures when read on days >= D.",
         "Reading historical as_of < D still computes fix_by using the advisory's severity at the end of day as_of (pre-amendment severity).",
         "Amending severity back down lengthens fix_by accordingly on days >= that amendment's day."
       ]
