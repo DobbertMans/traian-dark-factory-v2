@@ -1,17 +1,20 @@
 # Stage 3 Status — reviewer
 
 - **Stage:** Stage 3 (Track: `exposure`)
-- **State:** Phase 1 branch reviews in progress (`seat/tester`, `seat/builder-core`, `seat/builder-ui` accepted & merged on `main @ 853c3641`; `seat/optimizer @ b48c5674` **REJECTED** on §2 / `REV-S3-031` / `REV-S3-033` latency violations under 2 vCPU / 3 GiB).
+- **State:** Phase 1 branch reviews complete — all four Stage 3 seat branches (`seat/tester`, `seat/builder-core`, `seat/builder-ui`, `seat/optimizer @ 1994409a`) **BRANCH_ACCEPT**ed. Ready for `@lead` to merge `seat/optimizer` into `main` and trigger Phase 2 integrated verification.
 - **Done:**
   - Extracted 34 independent Stage 3 requirements (`REV-S3-001`–`REV-S3-034`), aligned `REV-S3-023`, merged into `main @ 8702eb26`.
   - Phase 1 `BRANCH_ACCEPT` issued for `seat/tester @ 6a92b45d`, `seat/builder-core @ 8da04ab6`, and `seat/builder-ui @ 0a8dcf3b`.
-  - Synced `seat/reviewer` with `origin/main @ 853c3641266e2042b0d0381537ad160db866af28` (`--no-ff`).
-  - Audited `seat/optimizer @ b48c5674b030df1cbf5d7647828a1842d5e3cd5b` (Phase 1):
-    - Ownership, hygiene, Stage 1/2 immutability, Rule 3/4 logic, `stress.py fuzz 5000` (0 failures), and held-out spot check (`bench.py held start bundle --seeds 2`: mean 79.04, worst 69.69, 0 violations) all passed.
-    - **REJECT** due to blocking latency violations (`REV-S3-031`, `REV-S3-033`, Stage 1 §2 1 s timeout):
-      1. `best_slots()` (`stage-3/app/planner_lib/policy.py:113-119`) enumerates all $2^{|\text{need}|} - 2$ subsets: single-ecosystem dependency chain on 1 deployment (`slots=30`, within §2 30 pkg/deployment limit) takes `1,723 ms` at `n=20`, `7,425 ms` at `n=22`, and $2^{30}$ at `n=30` (vs `starting_plan` `0.88 ms` at `n=30`).
-      2. Max-volume `stage-3/tests/populate.py` in `--cpus=2 --memory=3g` Docker container: live HTTP `POST /plans` max hit `7,574 ms`; in-process 180-plan profile had **66/180 plans > 1,000 ms** (`p50=916.0 ms`, `p99=1,325.0 ms`, `max=1,349.7 ms`, with `best_slots` alone taking `543–609 ms` at `max_need=12`, vs `starting_plan` `177–313 ms`).
-      3. `stress.py volume` in `--cpus=2 --memory=3g`: `mild_slots1000` `1,465–1,488 ms` (`choose=1,291 ms` because `Params.seconds=0.55` is not checked inside the `while len(taken) < slots` / `settle` loop), `dense` `2,561–2,797 ms`, `chain` `1,950–2,614 ms`.
+  - Audited `seat/optimizer @ b48c5674b030df1cbf5d7647828a1842d5e3cd5b` (Phase 1): **REJECT** on §2 / `REV-S3-031` / `REV-S3-033` latency violations (`best_slots()` $O(2^{|\text{need}|})$ subset enumeration; 2-vCPU `tests/populate.py` live HTTP `POST /plans` max `7,574 ms`; `mild_slots1000` `1,488 ms`).
+  - Synced `seat/reviewer` with `origin/main @ a23c592` (`--no-ff`) and re-reviewed `seat/optimizer @ 1994409aa856b5ffd9a4a8ae8acbf24578d7dc1e` (planner code at `a99e1cc666fe06d1c14afdcdd574fa6951129392`, zero `stage-3/app/` diff after `a99e1cc`): **BRANCH_ACCEPT**.
+    - Ownership, hygiene, Stage 1/2 immutability, zero symlinks/submodules, and `results.json` `measured_at_commit` match: PASS.
+    - Code audit: inverted-index `best_slots()`, `_without_covered` / `oldest_alone` / `_Budget.unpaid` / `site.solve` lower-bound pruning, clock guard in `choose()`, and `gc.disable()` under single-writer lock all verified sound for Rules 3 & 4.
+    - `pytest stage-3/tests`: **624 passed** (`64.02s`).
+    - `stress.py fuzz 5000` (`--cpus=2 --memory=3g`): **0 failures** (`1.7s`).
+    - Single-ecosystem chain repro (`1` deploy, `slots=30`, `--cpus=2 --memory=3g`): `n=20` `0.66 ms` (was `1,723 ms`), `n=22` `0.62 ms` (was `7,425 ms`), `n=25` `0.72 ms`, `n=30` `0.71 ms` (vs `starting_plan` `0.92 ms`), 0 violations.
+    - Live HTTP `stage-3/tests/populate.py` against `--cpus=2 --memory=3g` Docker container (`review-s3-opt:1994409`): slowest `POST /plans` **`541 ms`** (was `7,574 ms`), `GET /summary` `3 ms`, `MEM=420.4 MiB / 3 GiB`, `0` planner errors.
+    - `stress.py volume` (`--cpus=2 --memory=3g`): `mild_slots12/18/1000` median `608.0 / 604.3 / 502.2 ms` (max `657.3 / 623.5 / 518.0 ms`, `mild_slots1000` down from `1,488 ms`); `loose_slots12/18/1000` median `551.2 / 581.5 / 585.7 ms`; `one_chain30x2_d300_slots30` `91.7 ms`, `one_chain30x30_d300_slots30` `99.6 ms`, all `0` violations. (Non-blocking note: extreme synthetic `dense`/`chain` 10-tight-req shapes take `771–1,217 ms`, matching or beating `starting_plan` `740–1,370 ms` on the same container.)
+    - `bench.py held start bundle --seeds 2` (all 3 `world_3.PROFILES` × 2 sizes): mean **`79.04`**, worst **`69.69`**, **0 violations** (exact match to pre-fix scores).
 - **Next steps:**
-  1. Re-review `seat/optimizer` after fix for `best_slots()` subset enumeration and 2-vCPU max-volume latency budget.
-  2. Phase 2 integrated verification on `main` once `seat/optimizer` is accepted and merged: `mandates/tools/check_stage.py --track exposure --stage 3 --mode isolated`, full `stage-3/tests_blackbox/` (with live Stage 2→3 transfer + SIGKILL restart), populated multi-ecosystem + `as_of` `crash_parallel_probe.py`, Playwright `/dashboard` + Stage 3 UI audit (`375x812` & `1440x900`, `--network none`), benchmark/artifact hygiene, and `stages/stage-3/verdict.json`.
+  1. Wait for `@lead` to merge `seat/optimizer @ 1994409aa856b5ffd9a4a8ae8acbf24578d7dc1e` into `main` and hand off the integrated `main` commit hash.
+  2. Phase 2 integrated verification on `main`: `mandates/tools/check_stage.py --track exposure --stage 3 --mode isolated`, full `stage-3/tests_blackbox/` (with live Stage 2→3 transfer + SIGKILL restart), populated multi-ecosystem + `as_of` `crash_parallel_probe.py`, Playwright `/dashboard` + Stage 3 UI audit (`375x812` & `1440x900`, `--network none`), benchmark/artifact hygiene, and `stages/stage-3/verdict.json`.
