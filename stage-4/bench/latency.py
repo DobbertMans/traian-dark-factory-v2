@@ -1,6 +1,6 @@
 """Plan latency of the service's planner (clock guard on) over whole harness quarters.
 
-    python stage-3/bench/latency.py [PROCESSES]
+    python stage-4/bench/latency.py [PROCESSES]
 
 Held-out seeds 5000-5004, every profile, both sizes, a few processes at a time so that they
 do not starve each other. Wall time also counts whatever else the machine is doing, so CPU

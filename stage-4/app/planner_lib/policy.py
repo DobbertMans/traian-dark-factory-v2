@@ -9,6 +9,8 @@ deployments, so slots are taken a set at a time, the set worth most per slot fir
   3. other deployments join the shared slots taken, where that leaves no more open;
   4. if slots are left, `starting.walk` adds what still closes an exposure, which gives rule 4
      by the same exact search the starting policy uses.
+Stage 4: an exposure weighs nothing while its risk is accepted, and the upgrades of a team
+whose plans seem not to be carried out are worth less.
 
 A release's worth is the weight (§11) it is expected to take off over the next `horizon` days,
 less what it would still leave open. Every loop is bounded by the snapshot (§2) and by counts
@@ -29,15 +31,43 @@ MANY = 64       # from this many slots left, take several sets before ranking ag
 BATCH = 8       # as many as an eighth of the slots left holds
 
 
+def stalled(snapshot: FleetSnapshot, day: int, params: Params) -> set:
+    """The teams that seem not to be carrying out their plans (see `Params`). A scan that shows
+    an upgrade arrives the next day or late, and no scan says that one was left undone."""
+    teams: dict = {}                        # team -> whether its plans show any more
+    for past in range(day - 1, day - 1 - params.memory, -1):
+        plan_then = snapshot.plans.get(past)
+        if plan_then is None:
+            continue
+        shows: dict = {}                    # deployment id -> whether anything of it shows
+        for upgrade in plan_then.upgrades:
+            deployment = snapshot.deployments.get(upgrade.deployment_id)
+            if deployment is not None:
+                running = deployment.packages.get(upgrade.package)
+                shows[upgrade.deployment_id] = shows.get(upgrade.deployment_id, False) or \
+                    running is None or running >= upgrade.version
+        seen: dict = {}
+        for deployment_id, any_ in shows.items():
+            team = snapshot.deployments[deployment_id].team_id
+            done, planned = seen.get(team, (0, 0))
+            seen[team] = done + any_, planned + 1
+        for team, (done, planned) in seen.items():
+            if planned >= params.least:     # the latest plan with enough to tell decides
+                teams.setdefault(team, 100 * done < params.carried_percent * planned)
+    return {team for team, stall in teams.items() if stall}
+
+
 def sites_of(catalog: Catalog) -> dict[str, Site]:
     """The deployments a plan may upgrade today to close something."""
-    sites, day = {}, catalog.day
+    sites, day, params = {}, catalog.day, catalog.params
+    doubted = stalled(catalog.snapshot, day, params)
     for deployment_id in sorted(catalog.snapshot.deployments):
         deployment = catalog.snapshot.deployments[deployment_id]
         if deployment.exposures and deployment.can_upgrade_on(day):
             wait = catalog.steps[next(
                 (k for k in range(1, FAR) if deployment.can_upgrade_on(day + k)), FAR)]
-            site = Site(catalog, deployment, wait)
+            trust = params.trust_percent if deployment.team_id in doubted else 100
+            site = Site(catalog, deployment, wait, trust)
             if site.choices:
                 sites[deployment_id] = site
     return sites

@@ -17,11 +17,12 @@ from .model import bits, fix_days, packages_of
 ONE = 1_000_000          # fixed-point unit of a probability
 PRIOR = 20               # advisories' worth of belief that a package draws them as it is used
 FAR = 14                 # days: a next chance this far off or further counts the same
+LOW = 40                 # severity under which a team may well accept the risk instead
 
 
 @dataclass(frozen=True)
 class Params:
-    """Constants tuned on the Stage 2 and 3 harnesses: see the stages' bench/results.json."""
+    """Constants tuned on the Stage 2 to 4 harnesses: see the stages' bench/results.json."""
     horizon: int = 7            # days of future weight a valuation sums over
     gap_percent: int = 35       # priority grows as (days to the next chance) ** (this / 100)
     tau: int = 10               # mean days from publication to first exploitation
@@ -29,6 +30,14 @@ class Params:
     leftover: int = 2           # discount for what the target version would still leave open
     spread: int = 2             # less priority for packages that keep drawing advisories
     exponent: float = 0.8       # a set of slots scores gain / slots ** exponent
+    low_percent: int = 50       # how much closing an exposure of low severity is worth
+    # A team that seems not to be carrying out its plans (stage 4): of the deployments the
+    # latest plan, at most `memory` days back, upgraded for it, at least `least`, fewer than
+    # `carried_percent` in a hundred show any of it. Its upgrades are worth `trust_percent`.
+    trust_percent: int = 30
+    carried_percent: int = 50
+    memory: int = 2
+    least: int = 2
     # Bounds. Work is counted in packages revised by arc consistency and bounds a whole plan's
     # proposals, above the most any harness quarter measured needs. Only on data far tighter than
     # the harness's, on a slow machine, does the clock cut in: `seconds` after the plan was begun
@@ -67,11 +76,14 @@ class Forecast:
             self._curves[advisory.advisory_id] = found
         return found
 
-    def factor(self, advisory: Advisory, fix_by: int) -> int:
+    def factor(self, advisory: Advisory, fix_by: int, accepted: int = 0) -> int:
+        """`accepted`: on how many of the days from today on the risk is accepted, when the
+        exposure weighs nothing."""
         curve = self.curve(advisory)
         h = self.p.horizon
-        first_late = min(h, max(0, fix_by + 1 - self.day))
-        return curve[h] + (OVERDUE - 1) * (curve[h] - curve[first_late])
+        first = min(h, accepted)
+        first_late = min(h, max(first, fix_by + 1 - self.day))
+        return curve[h] - curve[first] + (OVERDUE - 1) * (curve[h] - curve[first_late])
 
 
 def masks(runs: list) -> list:
@@ -171,11 +183,15 @@ class Catalog:
                 closed, left - kept + self.params.leftover * left)
         return found
 
-    def factor(self, advisory: Advisory, due: int) -> int:
-        found = self._factors.get((advisory.advisory_id, due))
+    def factor(self, advisory: Advisory, due: int, accepted: int) -> int:
+        """What closing an exposure to the advisory, due on day `due`, is worth."""
+        key = advisory.advisory_id, due, accepted
+        found = self._factors.get(key)
         if found is None:
-            found = self._factors[(advisory.advisory_id, due)] = \
-                advisory.severity * self.forecast.factor(advisory, due)
+            found = advisory.severity * self.forecast.factor(advisory, due, accepted)
+            if advisory.severity < LOW:
+                found = found * self.params.low_percent // 100
+            self._factors[key] = found
         return found
 
     def damp(self, key: PackageId) -> int:

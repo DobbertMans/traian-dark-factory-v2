@@ -18,4 +18,7 @@ FAMILIES = {
     "start": lambda: starting_plan,                 # builder-core's §14, the baseline
     "myopic": lambda: partial(plan, params=MYOPIC),  # sets of upgrades, current weight only
     "bundle": lambda: partial(plan, params=Params(**UNTIMED)),  # sets of upgrades, look ahead
+    # The same without what stage 4 adds: every team taken at its word, low severity in full.
+    "trusting": lambda: partial(plan, params=Params(trust_percent=100, low_percent=100,
+                                                    **UNTIMED)),
 }
