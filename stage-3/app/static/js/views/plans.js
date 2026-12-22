@@ -82,6 +82,7 @@ export function createPlansView(root, ctx) {
       el("h3", {}, `Plan for day ${plan.day}`),
       el("p", { class: "notice success" }, `${num(plan.upgrades.length)} upgrades in ${num(used)} of ${num(plan.slots)} slots.`),
       el("p", { class: "small muted" }, "Upgrades of one wren, heron or crane package to the same version share a slot; each plain upgrade takes its own."),
+      el("p", { class: "small muted" }, "Upgrades listed for the same deployment are carried out together, so that requirements between packages keep holding."),
       unused > 0 ? el("p", { class: "small muted" }, "Slots are left over only when no further allowed upgrade would close an open exposure.") : null,
       plan.upgrades.length
         ? table("Upgrades for teams to carry out on the plan day", [
@@ -107,16 +108,10 @@ export function createPlansView(root, ctx) {
     renderHistory();
   }
 
-  async function show() {
-    const session = ctx.session();
-    if (!permitted() || dayInput.value !== "") return;
-    try {
-      const summary = await session.api.summary();
-      ctx.setToday(summary.day);
-      if (ctx.session() === session && dayInput.value === "") dayInput.value = String(summary.day);
-    } catch {
-      // The day is only a convenience default; the form stays usable without it.
-    }
+  // The default comes from the day already read, so nothing arrives late over typing.
+  function show() {
+    const today = ctx.today();
+    if (permitted() && today !== null && dayInput.value === "") dayInput.value = String(today);
   }
 
   form.addEventListener("submit", async (event) => {

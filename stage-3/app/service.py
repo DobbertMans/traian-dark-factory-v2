@@ -161,7 +161,7 @@ def _run(state: State, action: Action, call: Call) -> Outcome:
     except ApiError as refusal:
         return Outcome(refusal.status, refusal.payload, [])
     if day > state.highest_day:
-        outcome.records.append(clock_record(day))
+        outcome.records.append(clock_record(day, state.history_start))
     return outcome
 
 

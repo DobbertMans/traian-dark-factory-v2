@@ -86,6 +86,23 @@ def test_invalid_advisories(api, fields):
     assert_error(response, 422, "validation_failed")
 
 
+REQUIREMENT = {"package": "liba", "range": {"introduced": "1.0.0", "fixed": None}}
+
+
+@pytest.mark.parametrize("requires", [
+    None, {}, [None], [{}], [without(REQUIREMENT, "range")], [without(REQUIREMENT, "package")],
+    [changed(REQUIREMENT, extra=1)], [changed(REQUIREMENT, ecosystem="plain")],
+    [changed(REQUIREMENT, package="libz")], [changed(REQUIREMENT, package="A")], [REQUIREMENT] * 2,
+    [changed(REQUIREMENT, range=None)], [changed(REQUIREMENT, range={"introduced": None})],
+    [changed(REQUIREMENT, range={"introduced": "1.0", "fixed": None})],
+    [changed(REQUIREMENT, range={"introduced": "1.0.0", "fixed": "1.0.0"})],
+    [changed(REQUIREMENT, package=f"p{n}") for n in range(11)],
+])
+def test_invalid_requirements(api, requires):
+    body = {"package": "libz", "version": "1.0.0", "requires": requires, "day": 0}
+    assert_error(api.post("feed", "/releases", body), 422, "validation_failed")
+
+
 @pytest.mark.parametrize("body", [
     {"day": 0}, {"day": 0, "criticality": None}, {"day": 0, "windows": None, "criticality": 2},
     {"criticality": 2}, {"day": 0, "criticality": 9}, {"day": 0, "windows": []},

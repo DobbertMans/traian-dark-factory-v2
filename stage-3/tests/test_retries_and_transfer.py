@@ -137,7 +137,8 @@ def test_import_of_a_stage_1_export(api):
     # The quarter continues where the export left it, with every package in plain.
     assert api.exposures("x") == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
-         "version": "1.0.0", "opened_day": 2, "fix_by": 32, "exploited": True, "overdue": False}]
+         "version": "1.0.0", "via": ["libz"], "opened_day": 2, "fix_by": 32, "exploited": True,
+         "overdue": False}]
     assert api.summary() == {"day": 3, "open_exposures": 1, "overdue": 0, "exploited_open": 1, "risk": 3750}
     assert api.get("ops", "/advisories/A1").json()["advisory"]["ecosystem"] == "plain"
     assert api.get("x", "/deployments/d1").json()["deployment"]["packages"] == [
@@ -164,6 +165,74 @@ def test_stage_1_responses_are_repeated_exactly(api, data_dir):
     with TestClient(create_app(data_dir)) as http:
         assert http.get("/_test/export").json() == export
         assert Api(http).post("feed", "/releases", STAGE_1_RELEASE, key="release").text == first
+
+
+STAGE_2_EXPORT = Path(__file__).with_name("stage_2_export.json").read_bytes()
+STAGE_2_RESPONSES = {
+    (row["caller"], row["key"]): row
+    for kind, _, text in json.loads(STAGE_2_EXPORT)["rows"] if kind == "response"
+    for row in [json.loads(text)]
+}
+
+
+def test_import_of_a_stage_2_export(api):
+    assert api.http.post("/_test/import", content=STAGE_2_EXPORT).status_code == 204
+    both = {"deployment_id": "d1", "package": "libz", "via": ["libz"], "opened_day": 2}
+    assert api.exposures("x") == [
+        {**both, "advisory_id": "A1", "ecosystem": "heron", "version": "1", "fix_by": 32,
+         "exploited": True, "overdue": False},
+        {**both, "advisory_id": "A2", "ecosystem": "plain", "version": "1.0.0", "fix_by": 9,
+         "exploited": False, "overdue": True}]
+    # 5 * 75 * 10 for the exploited one and 5 * 95 * 5 for the overdue one.
+    assert api.summary() == {"day": 10, "open_exposures": 2, "overdue": 1, "exploited_open": 1, "risk": 6125}
+    assert api.deployment("d1")["last_scan_day"] == 1
+    assert (api.deployment("d2")["packages"], api.deployment("d2")["last_scan_day"]) == ([], None)
+    yank = {"ecosystem": "heron", "package": "libz", "version": "2", "day": 10}
+    assert_error(api.post("feed", "/yanks", yank), 409, "already_yanked")
+    planned = {(u["ecosystem"], u["package"], u["version"]) for u in api.plan(12, 5)}
+    assert planned == {("heron", "libz", "3.0"), ("plain", "libz", "1.2.0")}
+    api.release("web", "1.0", day=12, ecosystem="heron", requires={"libz": ("1", "2")})
+    listed = [{"ecosystem": "heron", "package": p, "version": v} for p, v in (("web", "1"), ("libz", "1.0"))]
+    api.scan_list("d1", listed, day=13)
+    assert [(e["version"], e["via"], e["opened_day"]) for e in api.exposures()] == [("1.0", ["web"], 2)]
+    assert len(api.exposures(as_of=12)) == 2
+
+
+def test_stage_2_responses_are_repeated_exactly(api):
+    api.http.post("/_test/import", content=STAGE_2_EXPORT)
+    listed = [{"ecosystem": "heron", "package": "libz", "version": "1"},
+              {"package": "libz", "version": "1.0.0"}]
+    for who, path, body, key in (
+        ("feed", "/releases", {"package": "libz", "version": "1.2.0", "day": 0}, "release"),
+        ("feed", "/releases", {"package": "libz", "version": "9.0.0", "day": 1}, "stale"),
+        ("scanner", "/deployments/d1/scans", {"day": 1, "packages": listed}, "scan"),
+        ("ops", "/plans", {"day": 5, "slots": 1}, "plan"),
+    ):
+        first, again = STAGE_2_RESPONSES[who, key], api.post(who, path, body, key=key)
+        assert (again.status_code, again.text) == (first["status"], first["body"])
+
+
+@pytest.mark.parametrize("document,first_day", [(STAGE_1_EXPORT, 3), (STAGE_2_EXPORT, 10)])
+def test_the_past_starts_at_the_import_of_an_earlier_stage(api, data_dir, document, first_day):
+    api.http.post("/_test/import", content=document)
+    before = {path: api.get("ops", path).json() for path in ("/exposures", "/summary", "/deployments/d1")}
+    api.post("ops", "/deployments/d1/changes", {"day": first_day + 2, "criticality": 1})
+    api.scan("d1", day=first_day + 2)
+
+    def check(client):
+        for path, expected in before.items():
+            assert client.get("ops", path, as_of=first_day).json() == expected
+            assert_error(client.get("ops", path, as_of=first_day - 1), 422, "validation_failed")
+            assert_error(client.get("ops", path, as_of=first_day + 3), 422, "validation_failed")
+
+    check(api)
+    export = api.http.get("/_test/export").content
+    with TestClient(create_app(data_dir)) as http:
+        check(Api(http))
+    assert api.http.post("/_test/import", content=export).status_code == 204
+    check(api)
+    api.reset()
+    assert api.summary(as_of=0)["day"] == 0
 
 
 def test_altered_stage_1_export_is_refused(api):
