@@ -8,6 +8,11 @@
   did not show adds about 1.5 points in the `interrupted` profile (mean 73.50 -> 73.85); counting
   by deployment avoids losing in the other profiles. Discounting low severity: about +0.1.
 
+- Round 1, tuning seeds 100-104, default size (starting policy = 0): current-weight greedy
+  71.66 mean / 56.72 worst, carried-over planner 73.50 / 60.79, 0 violations. One-factor
+  parameter sweep with both ideas on: 73.61 to 74.01, nothing clearly ahead;
+  `exploit_percent` 60 and `leftover` 4 to be confirmed on more seeds.
+
 ## In progress
 - Waiting for builder-core's Stage 4 bootstrap on `main`.
 
