@@ -17,7 +17,8 @@ from typing import Any, NamedTuple
 from app.errors import ApiError, conflict, validation_failed
 from app.models import DatedBody, ResetBody, parse_json, validate_body
 from app.operations import Call, Outcome, initial_records
-from app.state import Caller, CompletedResponse, State, clock_record, response_record
+from app.records import clock_record, response_record
+from app.state import Caller, CompletedResponse, State
 from app.storage import Record, Store, decode_rows, encode_json
 from app.transfer import read_export, refuse_document, write_export
 
@@ -26,12 +27,16 @@ MAX_KEY_LENGTH = 200
 
 @dataclass(frozen=True, slots=True)
 class Action:
-    """One kind of write: who may do it, what its path names and what it does."""
+    """One kind of write: who may do it, what its path names and what it does. ``check`` refuses
+    a body that does not suit what the path names; ``late_days`` is how much earlier than the
+    highest accepted day its own may be."""
 
     roles: tuple[str, ...]
     body: type[DatedBody]
     run: Callable[[State, Any], Outcome]
     find: Callable[[State, str], Any] | None = None
+    check: Callable[[Any, Any], None] | None = None
+    late_days: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +124,8 @@ def decide(state: State, request: WriteRequest) -> Decision:
     except ApiError as refusal:
         return _refuse_unknown_target(state, caller, request, refusal)
     body, key, fingerprint = _parse(request)
+    if action.check:
+        action.check(body, target)
 
     first = state.responses.get((caller.key, key))
     if first is not None:
@@ -155,13 +162,13 @@ def _parse(request: WriteRequest) -> tuple[DatedBody, str, str]:
 def _run(state: State, action: Action, call: Call) -> Outcome:
     day = call.body.day
     try:
-        if day < state.highest_day:
-            raise conflict("stale_time", "day is before the highest accepted day")
+        if day < max(state.clock.day - action.late_days, state.clock.sealed_day):
+            raise conflict("stale_time", "day is too far before the highest accepted day")
         outcome = action.run(state, call)
     except ApiError as refusal:
         return Outcome(refusal.status, refusal.payload, [])
-    if day > state.highest_day:
-        outcome.records.append(clock_record(day, state.history_start))
+    if day > state.clock.day:
+        outcome.records.append(clock_record(state.clock._replace(day=day)))
     return outcome
 
 

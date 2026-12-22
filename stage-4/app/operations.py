@@ -5,24 +5,15 @@ the records that carry the change out. It never modifies the state itself.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any, Generic, NamedTuple, TypeVar
 
-from app.domain import (
-    Advisory,
-    Deployment,
-    Exposure,
-    Freeze,
-    PackageId,
-    Release,
-    Scan,
-    Settings,
-    Upgrade,
-)
-from app.errors import conflict, not_found
+from app.domain import Acceptance, Advisory, Deployment, Freeze, Release, Scan, Settings, Upgrade
+from app.errors import conflict, not_found, validation_failed
 from app.models import (
+    AcceptanceBody,
     AdvisoryBody,
+    AmendmentBody,
     ChangeBody,
     DatedBody,
     ExploitedBody,
@@ -32,27 +23,30 @@ from app.models import (
     ResetBody,
     ScanBody,
     TokenBody,
+    WithdrawalBody,
     YankBody,
+    parse_ranges,
 )
 from app.planner import plan_day
-from app.state import (
-    Caller,
-    State,
-    advisory_record,
-    change_record,
+from app.records import (
+    acceptance_event,
+    amendment_event,
+    change_event,
     clock_record,
-    closed_exposure_record,
     deployment_record,
-    exposure_record,
+    flag_event,
     freeze_record,
+    publication_event,
     release_record,
-    scan_record,
+    scan_event,
     team_record,
     token_record,
+    withdrawal_event,
 )
+from app.state import Caller, Clock, State
 from app.storage import Record
-from app.versions import Version
 from app.views import (
+    acceptance_view,
     advisory_view,
     deployment_view,
     freeze_view,
@@ -104,7 +98,7 @@ def find_visible_deployment(state: State, caller: Caller, deployment_id: str) ->
 
 def initial_records(body: ResetBody) -> list[Record]:
     """The complete state after a reset."""
-    records = [clock_record(0, history_start=0)]
+    records = [clock_record(Clock())]
     for role, token in (
         ("feed", body.feed_token),
         ("scanner", body.scanner_token),
@@ -114,10 +108,10 @@ def initial_records(body: ResetBody) -> list[Record]:
     for team in body.teams:
         records.append(team_record(team.team_id))
         records.append(token_record(team.token, Caller("team", team.team_id), current=True))
-    for seed in body.deployments:
+    for number, seed in enumerate(body.deployments, start=1):
         settings = Settings(0, seed.criticality, tuple(seed.windows))
         records.append(deployment_record(seed.deployment_id, seed.team_id))
-        records.append(change_record(seed.deployment_id, settings, number=0))
+        records.append(change_event(number, seed.deployment_id, settings))
     return records
 
 
@@ -172,20 +166,57 @@ def publish_advisory(state: State, call: Call[AdvisoryBody, None]) -> Outcome:
         published_day=body.day,
         exploited_day=None,
     )
-    records = [advisory_record(advisory)]
-    for deployment in state.deployments.values():
-        version = deployment.packages.get(advisory.package)
-        if version is not None and advisory.affects(version):
-            records.append(_opened(deployment, advisory, body.day))
-    return Outcome(201, {"advisory": advisory_view(advisory)}, records)
+    record = publication_event(state.event_count + 1, advisory)
+    return Outcome(201, {"advisory": advisory_view(advisory)}, [record])
 
 
-def flag_exploited(_state: State, call: Call[ExploitedBody, Advisory]) -> Outcome:
-    advisory = call.target
+def check_amendment(body: AmendmentBody, advisory: Advisory) -> None:
+    """The ranges must be of the advisory's ecosystem, which the body does not name."""
+    if body.ranges is not None:
+        try:
+            parse_ranges(body.ranges, advisory.package.ecosystem)
+        except ValueError as error:
+            raise validation_failed(f"ranges: {error}") from None
+
+
+def amend_advisory(state: State, call: Call[AmendmentBody, Advisory]) -> Outcome:
+    body, advisory = call.body, call.target
+    _refuse_withdrawn(advisory)
+    ranges = body.ranges and parse_ranges(body.ranges, advisory.package.ecosystem)
+    amended = replace(
+        advisory,
+        ranges=ranges or advisory.ranges,
+        severity=advisory.severity if body.severity is None else body.severity,
+        amended_day=body.day,
+    )
+    record = amendment_event(state.event_count + 1, amended)
+    return Outcome(200, {"advisory": advisory_view(amended)}, [record])
+
+
+def withdraw_advisory(state: State, call: Call[WithdrawalBody, Advisory]) -> Outcome:
+    advisory, day = call.target, call.body.day
+    _refuse_withdrawn(advisory)
+    record = withdrawal_event(state.event_count + 1, advisory.advisory_id, day)
+    view = advisory_view(replace(advisory, withdrawn_day=day))
+    return Outcome(200, {"advisory": view}, [record])
+
+
+def flag_exploited(state: State, call: Call[ExploitedBody, Advisory]) -> Outcome:
+    advisory, day, since = call.target, call.body.day, call.body.since
+    _refuse_withdrawn(advisory)
     if advisory.exploited_day is not None:
         raise conflict("already_exploited", "this advisory is already flagged")
-    flagged = replace(advisory, exploited_day=call.body.day)
-    return Outcome(200, {"advisory": advisory_view(flagged)}, [advisory_record(flagged)])
+    exploited_day = day if since is None else since
+    if exploited_day < advisory.published_day:
+        raise conflict("before_publication", "since is before the advisory was published")
+    record = flag_event(state.event_count + 1, advisory.advisory_id, exploited_day, day)
+    view = advisory_view(replace(advisory, exploited_day=exploited_day))
+    return Outcome(200, {"advisory": view}, [record])
+
+
+def _refuse_withdrawn(advisory: Advisory) -> None:
+    if advisory.withdrawn_day is not None:
+        raise conflict("withdrawn", "this advisory is withdrawn")
 
 
 def report_scan(state: State, call: Call[ScanBody, Deployment]) -> Outcome:
@@ -194,26 +225,22 @@ def report_scan(state: State, call: Call[ScanBody, Deployment]) -> Outcome:
     for package, version in packages.items():
         if state.release(package, version) is None:
             raise conflict("unknown_release", f"{package.name} has no such release")
-    scan = Scan(body.day, packages)
-    closed = list(_closed_by(state, deployment, packages))
-    records = [
-        scan_record(deployment, scan, closed),
-        *map(closed_exposure_record, closed),
-        *_opened_by(state, deployment, packages, body.day),
-    ]
-    view = deployment_view(deployment, deployment.settings[-1], scan)
-    return Outcome(200, {"deployment": view}, records)
+    scan = Scan(body.day, state.event_count + 1, max(state.clock.day, body.day), packages)
+    last = deployment.scans[-1] if deployment.scans else None
+    latest = scan if last is None or scan.day >= last.day else last
+    view = deployment_view(deployment, deployment.settings[-1], latest)
+    return Outcome(200, {"deployment": view}, [scan_event(deployment, scan)])
 
 
-def change_deployment(_state: State, call: Call[ChangeBody, Deployment]) -> Outcome:
+def change_deployment(state: State, call: Call[ChangeBody, Deployment]) -> Outcome:
     body, deployment = call.body, call.target
     settings = Settings(
         day=body.day,
         criticality=deployment.criticality if body.criticality is None else body.criticality,
         windows=deployment.windows if body.windows is None else tuple(body.windows),
     )
-    record = change_record(deployment.deployment_id, settings, number=len(deployment.settings))
-    view = deployment_view(deployment, settings, deployment.scan_on(body.day))
+    record = change_event(state.event_count + 1, deployment.deployment_id, settings)
+    view = deployment_view(deployment, settings, deployment.last_scan_by(body.day))
     return Outcome(200, {"deployment": view}, [record])
 
 
@@ -223,6 +250,17 @@ def freeze_deployment(state: State, call: Call[FreezeBody, None]) -> Outcome:
     freeze = Freeze(deployment.deployment_id, body.first, body.until)
     record = freeze_record(freeze, number=len(deployment.freezes))
     return Outcome(201, {"freeze": freeze_view(freeze, body.day)}, [record])
+
+
+def accept_risk(state: State, call: Call[AcceptanceBody, None]) -> Outcome:
+    body = call.body
+    deployment = find_visible_deployment(state, call.caller, body.deployment_id)
+    if body.advisory_id not in deployment.exposures:
+        raise conflict("not_exposed", "the deployment has no open exposure to this advisory")
+    acceptance = Acceptance(body.day, body.until)
+    named = (deployment.deployment_id, body.advisory_id, acceptance)
+    record = acceptance_event(state.event_count + 1, *named)
+    return Outcome(201, {"acceptance": acceptance_view(*named)}, [record])
 
 
 def make_plan(state: State, call: Call[PlanBody, None]) -> Outcome:
@@ -236,31 +274,3 @@ def make_plan(state: State, call: Call[PlanBody, None]) -> Outcome:
         "upgrades": [upgrade_view(upgrade) for upgrade in upgrades],
     }
     return Outcome(201, {"plan": plan}, [Record("plan", str(body.day), plan)])
-
-
-def _opened(deployment: Deployment, advisory: Advisory, day: int) -> Record:
-    exposure = Exposure(
-        deployment.deployment_id, advisory.advisory_id, opened_day=day, fix_by=advisory.fix_by(day)
-    )
-    return exposure_record(exposure)
-
-
-def _closed_by(
-    state: State, deployment: Deployment, packages: dict[PackageId, Version]
-) -> Iterator[Exposure]:
-    """The open exposures that stop holding when the deployment runs ``packages``."""
-    for exposure in deployment.exposures.values():
-        advisory = state.advisories[exposure.advisory_id]
-        version = packages.get(advisory.package)
-        if version is None or not advisory.affects(version):
-            yield exposure
-
-
-def _opened_by(
-    state: State, deployment: Deployment, packages: dict[PackageId, Version], day: int
-) -> Iterator[Record]:
-    """The exposures that start to hold when the deployment runs ``packages``."""
-    for package, version in packages.items():
-        for advisory in state.advisories_by_package.get(package, {}).values():
-            if advisory.advisory_id not in deployment.exposures and advisory.affects(version):
-                yield _opened(deployment, advisory, day)

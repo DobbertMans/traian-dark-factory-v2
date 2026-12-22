@@ -99,6 +99,8 @@ def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) 
         newer: dict[PackageId, int] = {}
         heaviest: dict[tuple[PackageId, int], tuple[int, str]] = {}
         for exposure in deployment.exposures.values():
+            if deployment.accepted_until(exposure.advisory_id, day) is not None:
+                continue
             key = (exposure.advisory_id, exposure.fix_by)
             found = shared.get(key)
             if found is None:
