@@ -14,7 +14,11 @@
   `exploit_percent` 60 and `leftover` 4 to be confirmed on more seeds.
 
 ## In progress
-- Waiting for builder-core's Stage 4 bootstrap on `main`.
+- Waiting for builder-core's Stage 4 bootstrap (e529f6c, in review) on `main`. In a scratch
+  copy of it (`../s4wt`, outside the repo) `sim.py` runs on the new domain types. Seeds 100-109:
+  planner with accepted days weighed 0: 72.54 mean / 59.64 worst; with team trust 0.3 below a
+  quarter carried out and low severity at 0.5: 72.91 / 60.34, `interrupted` 71.89 -> 73.19.
+  `exploit_percent` 60 and `leftover` 4 showed no consistent gain.
 
 ## Next
 - Then `planner.py` and `planner_lib/` are mine: move the ideas in, adapt `sim.py` to the
