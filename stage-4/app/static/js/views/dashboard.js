@@ -40,7 +40,10 @@ export function createDashboardView(section, ctx) {
       cell("Version", value("version", exposure.version)),
       cell("Brought in by", viaText(exposure)),
       cell("Fix by (day)", value("due", String(exposure.fix_by)), true),
-      cell("State", value("state", state, `badge ${STATE_STYLE[state]}`)));
+      cell("State", el("span", { class: "badges" },
+        value("state", state, `badge ${STATE_STYLE[state]}`),
+        (exposure.accepted_until ?? null) === null ? null
+          : el("span", { class: "badge eco" }, `accepted to day ${exposure.accepted_until}`))));
   }
 
   function renderRows(page) {
