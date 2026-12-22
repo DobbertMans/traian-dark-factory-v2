@@ -149,7 +149,7 @@ def test_idempotency_key_is_required_and_bounded(api):
 
 
 def test_checks_run_in_the_specified_order(fleet):
-    fleet.release("libz", "3.0.0", day=5)
+    fleet.release("libz", "3.0.0", day=16)
     scan = "/deployments/nope/scans"
     assert_error(fleet.http.post(scan, content=b"{"), 401, "unauthenticated")
     assert_error(fleet.post("feed", scan, {}), 403, "forbidden")

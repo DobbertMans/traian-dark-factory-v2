@@ -6,17 +6,27 @@ from dataclasses import replace
 
 import pytest
 
-from app.domain import Advisory, Deployment, Exposure, PackageId, Range, Release, Requirement, Scan, Settings
-from app.planner_lib.starting import starting_plan
-from app.state import (
-    State,
-    advisory_record,
-    change_record,
-    deployment_record,
-    exposure_record,
-    release_record,
-    scan_record,
+from app.domain import (
+    Acceptance,
+    Advisory,
+    Deployment,
+    PackageId,
+    Range,
+    Release,
+    Requirement,
+    Scan,
+    Settings,
 )
+from app.planner_lib.starting import starting_plan
+from app.records import (
+    acceptance_event,
+    change_event,
+    deployment_record,
+    publication_event,
+    release_record,
+    scan_event,
+)
+from app.state import State
 from app.versions import parse_version
 
 
@@ -32,29 +42,27 @@ def between(introduced, fixed):
     return Range(version(introduced), version(fixed))
 
 
-def fleet(releases, deployments, advisories):
+def fleet(releases, deployments, advisories, accepted=()):
     """Releases as {(name, version): {required name: (introduced, fixed)}}, a None in place of the
     requirements meaning yanked; deployments as {id: (criticality, {name: version})}; advisories
-    as {id: (name, introduced, fixed)}."""
+    as {id: (name, introduced, fixed)}; accepted risks as (deployment id, advisory id)."""
     records = []
     for (name, text), requires in releases.items():
         needs = tuple(Requirement(package(n), between(*r)) for n, r in (requires or {}).items())
         yanked_day = 0 if requires is None else None
         records.append(release_record(Release(package(name), version(text), 0, yanked_day, needs)))
     advisories = [
-        Advisory(advisory_id, package(name), (between(introduced, fixed),), 50, 0, 0, None)
+        Advisory(advisory_id, package(name), (between(introduced, fixed),), 50, 0, 0)
         for advisory_id, (name, introduced, fixed) in advisories.items()
     ]
-    records += map(advisory_record, advisories)
+    records += [deployment_record(deployment_id, "t") for deployment_id in deployments]
+    number = itertools.count(1)
+    records += [publication_event(next(number), advisory) for advisory in advisories]
     for deployment_id, (criticality, running) in deployments.items():
         packages = {package(name): version(text) for name, text in running.items()}
-        records.append(deployment_record(deployment_id, "t"))
-        records.append(change_record(deployment_id, Settings(0, criticality, (0,)), number=0))
-        records.append(scan_record(Deployment(deployment_id, "t"), Scan(0, packages), closed=()))
-        records += [
-            exposure_record(Exposure(deployment_id, a.advisory_id, 0, 90))
-            for a in advisories if a.package in packages and a.affects(packages[a.package])
-        ]
+        records.append(change_event(next(number), deployment_id, Settings(0, criticality, (0,))))
+        records.append(scan_event(Deployment(deployment_id, "t"), Scan(0, next(number), 0, packages)))
+    records += [acceptance_event(next(number), *named, Acceptance(0, 0)) for named in accepted]
     return State(records).snapshot()
 
 

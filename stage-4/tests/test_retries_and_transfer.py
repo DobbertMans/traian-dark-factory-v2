@@ -138,7 +138,7 @@ def test_import_of_a_stage_1_export(api):
     assert api.exposures("x") == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
          "version": "1.0.0", "via": ["libz"], "opened_day": 2, "fix_by": 32, "exploited": True,
-         "overdue": False}]
+         "overdue": False, "accepted_until": None}]
     assert api.summary() == {"day": 3, "open_exposures": 1, "overdue": 0, "exploited_open": 1, "risk": 3750}
     assert api.get("ops", "/advisories/A1").json()["advisory"]["ecosystem"] == "plain"
     assert api.get("x", "/deployments/d1").json()["deployment"]["packages"] == [
@@ -180,9 +180,9 @@ def test_import_of_a_stage_2_export(api):
     both = {"deployment_id": "d1", "package": "libz", "via": ["libz"], "opened_day": 2}
     assert api.exposures("x") == [
         {**both, "advisory_id": "A1", "ecosystem": "heron", "version": "1", "fix_by": 32,
-         "exploited": True, "overdue": False},
+         "exploited": True, "overdue": False, "accepted_until": None},
         {**both, "advisory_id": "A2", "ecosystem": "plain", "version": "1.0.0", "fix_by": 9,
-         "exploited": False, "overdue": True}]
+         "exploited": False, "overdue": True, "accepted_until": None}]
     # 5 * 75 * 10 for the exploited one and 5 * 95 * 5 for the overdue one.
     assert api.summary() == {"day": 10, "open_exposures": 2, "overdue": 1, "exploited_open": 1, "risk": 6125}
     assert api.deployment("d1")["last_scan_day"] == 1

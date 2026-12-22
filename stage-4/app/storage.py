@@ -14,17 +14,16 @@ from typing import Any, NamedTuple
 
 # Kinds in the order they must be loaded: records only refer to records of earlier kinds.
 KINDS = (
-    "clock", "team", "token", "deployment", "change", "freeze", "release", "advisory", "scan", "exposure",
-    "plan", "response",
+    "clock", "team", "token", "deployment", "carried", "freeze", "release", "event", "plan", "response",
 )
 
 
 class Record(NamedTuple):
-    """One stored value; ``doc`` None deletes it."""
+    """One stored value."""
 
     kind: str
     id: str
-    doc: dict[str, Any] | None
+    doc: dict[str, Any]
 
 
 class StoredRow(NamedTuple):
@@ -98,12 +97,7 @@ class Store:
     @staticmethod
     def _write(connection: sqlite3.Connection, records: Iterable[Record]) -> None:
         for kind, record_id, doc in records:
-            if doc is None:
-                connection.execute(
-                    "DELETE FROM records WHERE kind = ? AND id = ?", (KINDS.index(kind), record_id)
-                )
-            else:
-                connection.execute(
-                    "INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
-                    (KINDS.index(kind), record_id, encode_json(doc)),
-                )
+            connection.execute(
+                "INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
+                (KINDS.index(kind), record_id, encode_json(doc)),
+            )
