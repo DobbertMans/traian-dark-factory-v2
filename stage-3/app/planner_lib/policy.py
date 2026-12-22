@@ -132,15 +132,16 @@ def used(sites: dict, assigned: dict) -> set:
     return {sites[d].slot(i, a) for d, moved in assigned.items() for i, a in moved.items()}
 
 
-def choose(sites: dict[str, Site], slots: int) -> tuple[set, dict]:
-    """The slots taken and, for each deployment, its upgrades as {package: value}."""
+def choose(sites: dict[str, Site], slots: int, started: float) -> tuple[set, dict]:
+    """The slots taken and, for each deployment, its upgrades as {package: value}. `started` is
+    when the plan was begun, by `time.perf_counter`."""
     taken: set = set()
     assigned: dict = {d: {} for d in sites}
     proposals: dict = {d: {} for d in sites}
     if not sites:
         return taken, assigned
     catalog = next(iter(sites.values())).catalog
-    deadline = time.perf_counter() + catalog.params.seconds
+    deadline = started + catalog.params.seconds
     for d, site in sorted(sites.items(), key=lambda row: (-urgency(row[1]), row[0])):
         if time.perf_counter() > deadline:
             catalog.work = 0            # from here on only upgrades that move nothing else
@@ -199,8 +200,9 @@ def plan(snapshot: FleetSnapshot, day: int, slots: int,
          params: Params = Params()) -> list[Upgrade]:
     if slots <= 0:
         return []
+    started = time.perf_counter()
     sites = sites_of(Catalog(snapshot, day, params))
-    taken, assigned = choose(sites, slots)
+    taken, assigned = choose(sites, slots, started)
     ride(sites, taken, assigned)
     chosen = {}
     for d, moved in assigned.items():

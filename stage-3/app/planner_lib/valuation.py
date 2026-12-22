@@ -31,10 +31,12 @@ class Params:
     spread: int = 2             # less priority for packages that keep drawing advisories
     exponent: float = 0.8       # a set of slots scores gain / slots ** exponent
     # Bounds. Work is counted in packages revised by arc consistency and bounds a whole plan's
-    # proposals, far above what a harness quarter needs; `seconds` guards a slow machine.
+    # proposals, at four times what a harness quarter needs. Only on a machine much slower than
+    # that count assumes does the clock cut in: `seconds` after the plan was begun, proposals
+    # stop searching, and a plan may then differ from a faster machine's.
     nodes: int = 300            # search nodes for one exposed package
     work: int = 40_000
-    seconds: float = 0.3
+    seconds: float = 0.55
 
 
 class Forecast:
@@ -200,7 +202,7 @@ class Catalog:
                         versions.append(package.versions[i])
                         positions.append(i)
                         needs.append(self.requires(key, versions[-1]))
-            deps = frozenset(dep for wanted in needs for dep in wanted)
+            deps = tuple(sorted({dep for wanted in needs for dep in wanted}))
             keys = [v.key for v in versions]
             found = self._domains[(key, current.key)] = (versions, positions, needs, deps, keys)
         return found

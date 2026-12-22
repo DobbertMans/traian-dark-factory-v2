@@ -1,19 +1,19 @@
 # Stage 3 — optimizer
 
 ## Done
-- Merged `origin/main` (3008759) into `seat/optimizer`.
-- Restored `stage-2/` to `stage-2-final` on this branch (060edcf): the range-gap follow-up
-  was not taken before Stage 2 closed, and `stage-2/` is frozen.
-- Read `world_3.py` and `held.py` (plus `world_2.py`, `world_1.py`, which they import).
-  No Stage 4 material opened.
+- Synced with `main` after the bootstrap merge; `stage-1/` and `stage-2/` match `main`.
+- Stage 3 planner in `stage-3/app/planner.py` and `planner_lib/` (committed and pushed): sets
+  of upgrades chosen by worth per slot, free riders, and `starting.walk` for rule 4.
+- Bench ported to `world_3` (all three profiles), brute-force rule fuzz, volume stress,
+  HTTP quarters with `world_3.audit` (5 passed before the rider change).
 
 ## In progress
-- `stage-3/bench/`: world_3 bench over every profile (standard, shared, staggered), with a
-  prototype bundle planner kept in `bench/` until the lead announces the bootstrap merge.
+- Held-out validation (seeds 5000-5019, all profiles, default and largest sizes).
 
 ## Next
-- After the bootstrap merge: take over `stage-3/app/planner.py` and `planner_lib/`, carry the
-  range-gap fix (2bc2478) into `planner_lib/policy.py`, and move the prototype in.
+- Write `stage-3/bench/results.json`, re-run HTTP quarters and the load probe on the final
+  commit, merge `origin/main`, run tests, hand off to reviewer and lead.
+- No Stage 4 material until the lead opens it.
 
 ## Last commit
-- 060edcff4e788974afb2d509c7f1cd3ba2a3843f (before this status file)
+- See `git log seat/optimizer` (rider change: "Stage 3 free riders").
