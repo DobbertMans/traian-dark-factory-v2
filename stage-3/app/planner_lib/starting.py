@@ -22,6 +22,7 @@ from app.domain import (
     Upgrade,
     exposure_weight,
 )
+from app.versions import Version
 
 Needs = Mapping[PackageId, int]  # the versions that satisfy it, by required package
 Moves = dict[PackageId, int]  # the version number each package moves to
@@ -30,9 +31,33 @@ Moves = dict[PackageId, int]  # the version number each package moves to
 def starting_plan(snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
     """Walk the exposures, heaviest first, adding the oldest fix the rules allow. Once no single
     upgrade closes any, add the smallest set for the first exposure one closes, and go on."""
+    return walk(snapshot, day, slots, {})
+
+
+def walk(
+    snapshot: FleetSnapshot,
+    day: int,
+    slots: int,
+    chosen: Mapping[str, Mapping[PackageId, Version]],
+    brief: bool = False,
+) -> list[Upgrade]:
+    """The upgrades of ``chosen`` ({deployment: {package: version}}, which the rules allow within
+    ``slots``) and everything the starting policy adds to them, so that the result holds rule 4.
+
+    With ``brief`` an exposure is passed over when every version that closes it also closes a
+    heavier one on the same deployment's package: rule 4 holds all the same, as whatever could be
+    added for it could be added for those, and the walk is several times shorter."""
     catalogue, budget = _Catalogue(snapshot), _Budget(slots)
     exposed = _ranked_exposures(snapshot, catalogue, day)
-    ranks: dict[_Target, list[int]] = {}
+    if brief:
+        exposed = _without_covered(exposed)
+    targets = {exposure.target.deployment_id: exposure.target for exposure in exposed}
+    for deployment_id, moves in chosen.items():
+        if deployment_id not in targets:
+            targets[deployment_id] = _Target(snapshot.deployments[deployment_id], catalogue)
+        numbers = {p: catalogue.number(p, version.key) for p, version in moves.items()}
+        targets[deployment_id].add(numbers, budget)
+    ranks: dict[_Target, list[int]] = {target: [] for target in targets.values()}
     for rank, exposure in enumerate(exposed):
         ranks.setdefault(exposure.target, []).append(rank)
 
@@ -62,21 +87,57 @@ class _Exposed(NamedTuple):
 
 
 def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) -> list[_Exposed]:
-    """The exposures some version closes, heaviest first."""
-    ranked = []
+    """The exposures some version closes, heaviest first. Of those on one deployment's package
+    that the same versions close, only the heaviest: the walk treats the others like it."""
+    ranked: list[tuple[tuple[int, str, str], _Exposed]] = []
+    # What all deployments with an exposure to an advisory, due the same day, have in common.
+    shared: dict[tuple[str, int], tuple[PackageId, int, int]] = {}
     for deployment in snapshot.deployments.values():
         if not deployment.exposures or not deployment.can_upgrade_on(day):
             continue
         target = _Target(deployment, catalogue)
+        newer: dict[PackageId, int] = {}
+        heaviest: dict[tuple[PackageId, int], tuple[int, str]] = {}
         for exposure in deployment.exposures.values():
-            advisory = snapshot.advisories[exposure.advisory_id]
-            weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
-            closing = target.newer(advisory.package) & ~catalogue.affected(advisory)
-            if closing:
-                rank = (-weight, deployment.deployment_id, advisory.advisory_id)
-                ranked.append((rank, _Exposed(target, advisory.package, closing)))
+            key = (exposure.advisory_id, exposure.fix_by)
+            found = shared.get(key)
+            if found is None:
+                advisory = snapshot.advisories[exposure.advisory_id]
+                found = shared[key] = (  # exposure_weight is proportional to criticality
+                    advisory.package,
+                    exposure_weight(1, advisory, exposure.fix_by, day),
+                    catalogue.affected(advisory),
+                )
+            package, weight, affected = found
+            versions = newer.get(package)
+            if versions is None:
+                versions = newer[package] = target.newer(package)
+            closing = versions & ~affected
+            if not closing:
+                continue
+            rank = (-weight * deployment.criticality, exposure.advisory_id)
+            best = heaviest.get((package, closing))
+            if best is None or rank < best:
+                heaviest[package, closing] = rank
+        ranked += [
+            ((weight, deployment.deployment_id, advisory_id), _Exposed(target, package, closing))
+            for (package, closing), (weight, advisory_id) in heaviest.items()
+        ]
     ranked.sort(key=lambda entry: entry[0])
     return [exposed for _, exposed in ranked]
+
+
+def _without_covered(exposed: list[_Exposed]) -> list[_Exposed]:
+    """Those with a closing version that no heavier one of the same package has."""
+    seen: dict[tuple[_Target, PackageId], int] = {}
+    kept = []
+    for exposure in exposed:
+        target, package, closing = exposure
+        before = seen.get((target, package), 0)
+        if closing & ~before:
+            seen[target, package] = before | closing
+            kept.append(exposure)
+    return kept
 
 
 def _add_single(exposure: _Exposed, budget: _Budget) -> bool:
@@ -84,10 +145,11 @@ def _add_single(exposure: _Exposed, budget: _Budget) -> bool:
     target, package, closing = exposure
     if package in target.moves:
         return False
-    fits = budget.affordable(package, closing & target.movable_alone(package))
-    if fits:
-        target.add({package: next(_numbers(fits))}, budget)
-    return bool(fits)
+    number = target.oldest_alone(package, budget.affordable(package, closing))
+    if number is None:
+        return False
+    target.add({package: number}, budget)
+    return True
 
 
 def _add_smallest_set(exposed: list[_Exposed], ranks: list[int], budget: _Budget) -> set[_Target]:
@@ -181,6 +243,10 @@ class _Budget:
         self.free = slots
         self._taken: dict[PackageId, int] = {}  # versions with a slot others may join
 
+    def unpaid(self, packages: frozenset[PackageId]) -> int:
+        """How many of the packages have no version with a slot, so that each needs a slot."""
+        return sum(1 for package in packages if package not in self._taken)
+
     def cost(self, package: PackageId, number: int) -> int:
         return 0 if self._taken.get(package, 0) >> number & 1 else 1
 
@@ -206,28 +272,40 @@ class _Target:
             for package, version in deployment.packages.items()
         }
         self.size = len(self._running)
-        self._alone: dict[PackageId, int] = {}  # answers of movable_alone, until something is added
         self._without_set: dict[PackageId, int] = {}  # closing versions no set reaches, likewise
+        self._not_alone: dict[PackageId, int] = {}  # versions that need others to move, likewise
 
     def add(self, moves: Moves, budget: _Budget) -> None:
         for package, number in moves.items():
             budget.take(package, number)
         self.moves |= moves
-        self._alone.clear()
         self._without_set.clear()
+        self._not_alone.clear()
 
     def newer(self, package: PackageId) -> int:
         """The versions an upgrade can install, requirements aside."""
         return self._catalogue.installable(package) & -2 << self._running[package]
 
-    def movable_alone(self, package: PackageId) -> int:
-        """The versions the package can move to without any other upgrade added."""
-        versions = self._alone.get(package)
-        if versions is None:
-            options = self.options(package, self.newer(package), self.moves)
-            versions = sum(1 << number for number, also in options if not also)
-            self._alone[package] = versions
-        return versions
+    def oldest_alone(self, package: PackageId, versions: int) -> int | None:
+        """The oldest of ``versions``, all newer than the running one, that the package can move
+        to without any other upgrade added."""
+        known = self._not_alone.get(package, 0)
+        versions &= ~known
+        if versions:  # what the others require of it, moved or left as they are
+            for client, number in self.moves.items():
+                versions &= self._catalogue.needs(client, number).get(package, -1)
+            for client, allowed in self._clients.get(package, ()):
+                if client not in self.moves:
+                    versions &= allowed
+        for number in _numbers(versions):
+            for needed, satisfying in self._catalogue.needs(package, number).items():
+                running = self._running.get(needed)
+                if running is None or not satisfying >> self.moves.get(needed, running) & 1:
+                    break
+            else:
+                return number
+            self._not_alone[package] = self._not_alone.get(package, 0) | 1 << number
+        return None
 
     def smallest_set(self, package: PackageId, closing: int, budget: _Budget) -> Moves | None:
         """The fewest upgrades that move the package to one of ``closing`` and that the rules
@@ -313,6 +391,8 @@ class _SetSearch:
         if not waiting:
             return {}
         slots_left = self._budget.free - spent
+        if len(waiting) > slots_left and self._budget.unpaid(waiting) > slots_left:
+            return None  # every waiting package moves, so no search can fit them in
         if slots_left >= self._target.size - len(added):
             slots_left = self._target.size  # enough for whatever follows, so no matter how many
         situation = (waiting, slots_left, self._still_in_play(added))
