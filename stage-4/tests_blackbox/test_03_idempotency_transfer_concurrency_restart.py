@@ -974,10 +974,18 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 ).status,
                 200,
             )
-            # as_of < H and known < H -> 422 validation_failed; as_of == 20 & known == 20 -> 200
+            # Stage 3->4 import preserves as_of < H (19), while known < H (19) -> 422 validation_failed
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 19}).status,
+                200,
+            )
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 19, "known": 20}).status,
+                200,
+            )
             assert_error(
                 self,
-                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 19, "known": 20}),
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 10, "known": 19}),
                 422,
                 "validation_failed",
             )
