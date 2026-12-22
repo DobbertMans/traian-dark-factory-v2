@@ -25,7 +25,8 @@ from .site import Site
 from .starting import walk
 from .valuation import FAR, Catalog, Params
 
-BATCH = 32      # with this many times more slots left than a set needs, don't re-rank yet
+MANY = 64       # from this many slots left, take several sets before ranking again:
+BATCH = 8       # as many as an eighth of the slots left holds
 
 
 def sites_of(catalog: Catalog) -> dict[str, Site]:
@@ -53,14 +54,16 @@ def propose(site: Site, assigned: dict, taken: set, spare: int, seed: int) -> tu
     return {site.slot(i, a) for i, a in extra.items()}, worth, extra
 
 
-def settle(site: Site, assigned: dict, proposals: dict, taken: set, spare: int) -> None:
-    """Apply every proposal that needs no further slot, best first."""
+def settle(site: Site, assigned: dict, proposals: dict, taken: set, spare: int) -> set:
+    """Apply every proposal that needs no further slot, best first; the slots they use."""
+    applied: set = set()
     while True:
-        free = [(worth, -len(extra), -seed, extra)
+        free = [(worth, -len(extra), -seed, extra, slots)
                 for seed, (slots, worth, extra) in proposals.items() if slots <= taken]
         if not free:
-            return
-        extra = max(free, key=lambda entry: entry[:3])[3]
+            return applied
+        _, _, _, extra, slots = max(free, key=lambda entry: entry[:3])
+        applied |= slots
         assigned.update(extra)
         near = {v for i in extra for v in site.allow[i]}
         for seed in site.choices:
@@ -98,8 +101,10 @@ def needs_of(proposals: dict, taken: set) -> dict:
     return needs
 
 
-def best_slots(needs: dict, spare: int, exponent: float) -> set | None:
-    """The slots worth taking next: those whose proposals are worth most per slot."""
+def best_slots(needs: dict, spare: int, exponent: float, ordered: dict,
+               limit: int) -> set | None:
+    """The slots worth taking next: those whose proposals are worth most per slot, and with them
+    the next best for as long as they hold no more than `limit` slots together."""
     offers: dict = {}                       # slot set -> {deployment: worth}
     for d, found in needs.items():
         for need, worth in found.items():
@@ -107,28 +112,44 @@ def best_slots(needs: dict, spare: int, exponent: float) -> set | None:
                 offers.setdefault(need, {})[d] = worth
     if not offers:
         return None
+    # What a part of a set pays for comes with it. Each offer is filed under one of its slots,
+    # the one in fewest offers, so a set finds its parts among the offers filed under its own
+    # slots: a chain needs 30 slots at once, far too many to list the parts of.
+    count: dict = {}
+    for need in offers:
+        for slot in need:
+            count[slot] = count.get(slot, 0) + 1
+    filed: dict = {}
+    for need, by in offers.items():
+        filed.setdefault(min(need, key=count.__getitem__), []).append((need, by))
     totals = {}
     for need, by in offers.items():
-        gain = dict(by)
-        if len(need) > 1:                   # what a part of the set pays for comes with it
-            members = sorted(need)
-            for chosen in range(1, (1 << len(members)) - 1):
-                part = frozenset(members[i] for i in bits(chosen))
-                for d, worth in offers.get(part, {}).items():
-                    if worth > gain.get(d, 0):
-                        gain[d] = worth
+        gain = by
+        if len(need) > 1:
+            for slot in need:
+                for part, others in filed.get(slot, ()):
+                    if part < need:
+                        if gain is by:
+                            gain = dict(by)
+                        for d, worth in others.items():
+                            if worth > gain.get(d, 0):
+                                gain[d] = worth
         totals[need] = sum(gain.values()) / len(need) ** exponent
-    ranked = sorted(totals, key=lambda need: (-totals[need], len(need), sorted(need)))
-    picked = set(ranked[0])
-    for need in ranked[1:]:                 # many slots left: take several sets at a time
-        if len(picked | need) > spare // BATCH:
-            break
-        picked |= need
+
+    def rank(need):                         # `ordered` keeps each set's sorted form
+        slots = ordered.get(need)
+        if slots is None:
+            slots = ordered[need] = sorted(need)
+        return -totals[need], len(need), slots
+
+    best = min(totals, key=rank)
+    picked = set(best)
+    if limit > len(picked):
+        for need in sorted(totals, key=rank)[1:]:
+            if len(picked | need) > limit:
+                break
+            picked |= need
     return picked
-
-
-def used(sites: dict, assigned: dict) -> set:
-    return {sites[d].slot(i, a) for d, moved in assigned.items() for i, a in moved.items()}
 
 
 def choose(sites: dict[str, Site], slots: int, started: float) -> tuple[set, dict]:
@@ -150,19 +171,23 @@ def choose(sites: dict[str, Site], slots: int, started: float) -> tuple[set, dic
                 proposals[d][seed] = found
         settle(site, assigned[d], proposals[d], taken, slots)
     needs = {d: needs_of(found, taken) for d, found in proposals.items()}
+    ordered: dict = {}
     while len(taken) < slots:
-        picked = best_slots(needs, slots - len(taken), catalog.params.exponent)
+        free = slots - len(taken)
+        limit = free // BATCH if free >= MANY else 0
+        if time.perf_counter() > deadline:
+            limit = free                    # late: take all that fits at once
+        picked = best_slots(needs, free, catalog.params.exponent, ordered, limit)
         if picked is None:
             break
-        taken |= picked
-        spare = slots - len(taken)
+        offered = taken | picked
+        spare = slots - len(offered)
         touched = [d for d, found in proposals.items()
                    if any(wanted & picked for wanted, _, _ in found.values())]
-        for d in touched:
-            settle(sites[d], assigned[d], proposals[d], taken, spare)
         # A set can be picked whose slots not every deployment ends up using: count only what
         # is used, or the rest of the day would be planned around slots nothing fills.
-        taken = used(sites, assigned)
+        for d in touched:
+            taken |= settle(sites[d], assigned[d], proposals[d], offered, spare)
         for d in touched:
             needs[d] = needs_of(proposals[d], taken)
     return taken, assigned
@@ -206,7 +231,7 @@ def plan(snapshot: FleetSnapshot, day: int, slots: int,
         chosen[d] = {site.names[i]: site.catalog.packages[site.names[i]].versions[a]
                      for i, a in sorted(moved.items())}
     if len(taken) < slots:
-        upgrades = walk(snapshot, day, slots, chosen)
+        upgrades = walk(snapshot, day, slots, chosen, brief=True)
     else:
         upgrades = [Upgrade(d, package, version)
                     for d, moves in chosen.items() for package, version in moves.items()]

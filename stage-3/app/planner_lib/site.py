@@ -25,12 +25,12 @@ class Site:
         self.current, self.full, needed = [], [], []
         for key in self.names:
             current = catalog.packages[key].position(running[key])
-            later, deps = catalog.newer(key, current)
+            later, deps, asking = catalog.newer(key, current)
             needed.append(deps)
-            needs, mask = catalog.needs(key), 1 << current
-            for a in bits(later):
-                if all(dep in index for dep in needs[a]):   # a plan adds no package
-                    mask |= 1 << a
+            for dep, releases in zip(deps, asking):
+                if dep not in index:                        # a plan adds no package
+                    later &= ~releases
+            mask = 1 << current | later
             self.current.append(current)
             self.full.append(mask)
         self.allow: list[dict] = [{} for _ in self.names]    # allow[u][v][a]: mask of v
@@ -117,15 +117,17 @@ class Site:
             catalog.work -= 1
             u = queue.pop()
             here = domains[u]
-            for v, table in self.allow[u].items():
-                support = supports.get((u, v, here))
-                if support is None:
-                    support = 0
-                    for a in bits(here):
+            row = supports.get((u, here))
+            if row is None:                 # what each neighbour of u may then be
+                stays = here >> self.current[u] & 1
+                row = supports[(u, here)] = []
+                held = list(bits(here))
+                for v, table in self.allow[u].items():
+                    support = 1 << self.current[v] if stays else 0     # both stay as they are
+                    for a in held:
                         support |= table[a]
-                    if here >> self.current[u] & 1:       # both may stay as they are
-                        support |= 1 << self.current[v]
-                    supports[(u, v, here)] = support
+                    row.append((v, support))
+            for v, support in row:
                 narrowed = domains[v] & support
                 if narrowed != domains[v]:
                     if not narrowed:
@@ -149,19 +151,20 @@ class Site:
         domains[seed] &= mask
         if not domains[seed] or not self._propagate(domains, [seed, *assigned]):
             return None
-        members = self.component[seed]
+        members = [i for i in self.component[seed] if i not in assigned]
         budget = [nodes]
 
         def search(domains: list) -> dict | None:
             if budget[0] <= 0:
                 return None
             budget[0] -= 1
-            need, branch, width = set(), None, 0
+            need, open_, branch, width = set(), [], None, 0
             for i in members:
                 dom = domains[i]
-                if dom >> self.current[i] & 1 or i in assigned:
+                if dom >> self.current[i] & 1:
                     continue
                 if dom & (dom - 1):                 # must move, to one of several releases
+                    open_.append(i)
                     size = dom.bit_count()
                     if branch is None or size < width:
                         branch, width = i, size
@@ -169,11 +172,13 @@ class Site:
                     slot = self.slot(i, dom.bit_length() - 1)
                     if slot not in taken:
                         need.add(slot)
-            if len(need) > spare:
+            if len(need) + len(open_) > spare and len(need) + sum(     # too many to fit
+                    1 for i in open_
+                    if not any(self.slot(i, a) in taken for a in bits(domains[i]))) > spare:
                 return None
             if branch is None:
                 return {i: domains[i].bit_length() - 1 for i in members
-                        if not domains[i] >> self.current[i] & 1 and i not in assigned}
+                        if not domains[i] >> self.current[i] & 1}
             if branch == seed:
                 values = order
             else:

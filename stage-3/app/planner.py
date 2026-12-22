@@ -9,6 +9,7 @@ the starting policy, which also satisfies the rules, answers instead.
 """
 from __future__ import annotations
 
+import gc
 import logging
 
 from app.domain import FleetSnapshot, Upgrade
@@ -17,8 +18,16 @@ from app.planner_lib.starting import starting_plan
 
 
 def plan_day(state_snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
+    # A plan allocates enough to set off collections that walk the whole fleet, which holds no
+    # garbage: at maximum volume they can take longer than the planning. Put them off until the
+    # plan is made.
+    collecting = gc.isenabled()
+    gc.disable()
     try:
         return plan(state_snapshot, day, slots)
     except Exception:  # a plan by the starting policy is better than no plan
         logging.getLogger(__name__).exception("planner failed on day %s", day)
         return starting_plan(state_snapshot, day, slots)
+    finally:
+        if collecting:
+            gc.enable()

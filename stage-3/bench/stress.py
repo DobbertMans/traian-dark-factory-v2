@@ -3,7 +3,8 @@
     python stage-3/bench/stress.py fuzz [CASES]     # small fleets against brute force
     python stage-3/bench/stress.py volume           # spec §2 data volume
 
-`volume`: 300 deployments x 30 packages, 100 packages over the four ecosystems, 3,000
+`volume` also times one ecosystem's chain of 25 and 30 packages that must all move together.
+It draws: 300 deployments x 30 packages, 100 packages over the four ecosystems, 3,000
 releases (some yanked), 600 advisories, freezes. `mild` draws requirements as the harness
 does, `loose` as tests/populate.py does (up to ten, ranges 5 to 20 releases wide), `dense`
 gives every release ten tight ones, `chain` makes each package require the next.
@@ -222,6 +223,23 @@ def large(shape: str, seed: int = 1):
     return snapshot_of(releases, installable, advisories, deployments, 179, needs)
 
 
+def one_chain(packages: int, deployments: int, releases_each: int = 2):
+    """One ecosystem, each package requiring the next, so that closing the one exposure of the
+    first moves them all: with two releases each, and with more, releases that go in lockstep."""
+    keys = [PackageId("wren", f"p{i:02}") for i in range(packages)]
+    releases = {k: [parse_version("wren", f"{n + 1}.0.0") for n in range(releases_each)]
+                for k in keys}
+    needs = {}
+    for k, after in zip(keys, keys[1:]):
+        for n, v in enumerate(releases[k]):
+            upper = releases[after][n + 1] if n + 1 < releases_each else None
+            needs[(k, v)] = ((after, Range(releases[after][n], upper)),)
+    advisory = Advisory("A0", keys[0], (Range(None, releases[keys[0]][-1]),), 90, 500, 0, None)
+    fleet = {f"d{i:03}": deployment_of(f"d{i:03}", "t1", 3, {k: releases[k][0] for k in keys})
+             for i in range(deployments)}
+    return snapshot_of(releases, releases, [advisory], fleet, 10, needs)
+
+
 # --- the two checks ---------------------------------------------------------------------
 
 def _case(seed: int):
@@ -240,21 +258,30 @@ def fuzz(cases: int) -> dict:
     return {"cases": cases, "failures": len(failures), "first": failures[:3]}
 
 
+def timed(snapshot, day: int, slots: int) -> dict:
+    seconds = []
+    for _ in range(7):
+        started = time.perf_counter()
+        chosen = PLAN(snapshot, day, slots)
+        seconds.append(time.perf_counter() - started)
+    return {"median_ms": round(1000 * sorted(seconds)[3], 1),
+            "max_ms": round(1000 * max(seconds), 1), "upgrades": len(chosen),
+            "slots_taken": len({u.slot for u in chosen}),
+            "violation": violation(snapshot, day, slots, chosen, requirer(snapshot))}
+
+
 def volume() -> dict:
     out = {}
     for shape in ("mild", "loose", "dense", "chain"):
         snapshot = large(shape)
         for slots in (12, 18, 1000):
-            seconds = []
-            for _ in range(7):
-                started = time.perf_counter()
-                chosen = PLAN(snapshot, 179, slots)
-                seconds.append(time.perf_counter() - started)
-            out[f"{shape}_slots{slots}"] = {
-                "median_ms": round(1000 * sorted(seconds)[3], 1),
-                "max_ms": round(1000 * max(seconds), 1), "upgrades": len(chosen),
-                "slots_taken": len({u.slot for u in chosen}),
-                "violation": violation(snapshot, 179, slots, chosen, requirer(snapshot))}
+            out[f"{shape}_slots{slots}"] = timed(snapshot, 179, slots)
+    for packages, deployments, releases_each in ((25, 1, 2), (30, 1, 2), (30, 300, 2),
+                                                 (30, 1, 30), (30, 300, 30)):
+        snapshot = one_chain(packages, deployments, releases_each)
+        for slots in (12, 30, 1000):
+            out[f"one_chain{packages}x{releases_each}_d{deployments}_slots{slots}"] = \
+                timed(snapshot, 10, slots)
     return out
 
 

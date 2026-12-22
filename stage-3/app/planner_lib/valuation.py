@@ -30,12 +30,13 @@ class Params:
     spread: int = 2             # less priority for packages that keep drawing advisories
     exponent: float = 0.8       # a set of slots scores gain / slots ** exponent
     # Bounds. Work is counted in packages revised by arc consistency and bounds a whole plan's
-    # proposals, at one and a half times the most any harness quarter measured needs. Only on a
-    # machine much slower than that count assumes does the clock cut in: `seconds` after the
-    # plan was begun, proposals stop searching, and a plan may then differ from a faster one's.
+    # proposals, above the most any harness quarter measured needs. Only on data far tighter than
+    # the harness's, on a slow machine, does the clock cut in: `seconds` after the plan was begun
+    # proposals not yet made search no further and sets are taken all at once, and such a plan
+    # may differ from a faster machine's.
     nodes: int = 300            # search nodes for one exposed package
     work: int = 60_000
-    seconds: float = 0.55
+    seconds: float = 0.45
 
 
 class Forecast:
@@ -118,7 +119,7 @@ class Catalog:
         self._covered: dict = {}
         self._moves: dict = {}
         self._factors: dict = {}
-        self._needs: dict = {}
+        self._asks: dict = {}
         self._installable: dict = {}
         self._newer: dict = {}
         self._pairs: dict = {}
@@ -186,19 +187,23 @@ class Catalog:
     # A version is named by its position among its package's releases, a set of versions by
     # the mask of their positions.
 
-    def needs(self, key: PackageId) -> list:
-        """What each release of the package requires, as {package: range}."""
-        found = self._needs.get(key)
+    def asks(self, key: PackageId) -> dict:
+        """What the package's releases require, by required package in order: the mask of the
+        releases that require it and {position: range}."""
+        found = self._asks.get(key)
         if found is None:
-            records = self.snapshot.release_records
-            found = self._needs[key] = [
-                {r.package: r.range for r in records[key, version].requires}
-                for version in self.packages[key].versions]
+            records, ranges = self.snapshot.release_records, {}
+            for i, version in enumerate(self.packages[key].versions):
+                for r in records[key, version].requires:
+                    ranges.setdefault(r.package, {})[i] = r.range
+            found = self._asks[key] = {
+                dep: (sum(1 << i for i in ranges[dep]), ranges[dep]) for dep in sorted(ranges)}
         return found
 
     def newer(self, key: PackageId, current: int) -> tuple:
-        """What a deployment running release `current` may move to, requirements aside, and
-        every package that release or one of those requires."""
+        """What a deployment running release `current` may move to, requirements aside; every
+        package that release or one of those requires; and, for each of these, the mask of the
+        newer releases that require it."""
         found = self._newer.get((key, current))
         if found is None:
             package = self.packages[key]
@@ -207,9 +212,12 @@ class Catalog:
                 installable = self._installable[key] = sum(
                     1 << i for i in range(len(package.versions)) if i not in package.gone)
             later = installable & -2 << current
-            needs = self.needs(key)
-            deps = {dep for i in bits(later | 1 << current) for dep in needs[i]}
-            found = self._newer[(key, current)] = (later, tuple(sorted(deps)))
+            open_to, deps, asking = later | 1 << current, [], []
+            for dep, (mask, _) in self.asks(key).items():
+                if mask & open_to:
+                    deps.append(dep)
+                    asking.append(mask & later)
+            found = self._newer[(key, current)] = (later, deps, asking)
         return found
 
     def pair(self, u: PackageId, v: PackageId) -> tuple:
@@ -230,13 +238,13 @@ class Catalog:
         """For each release of `holder`, the run of releases of `key` its requirement allows:
         releases ascend, so a range holds neighbouring ones."""
         keys = self.packages[key].keys
-        made, everything = [], (0, len(keys))
-        for wanted in self.needs(holder):
-            allowed = wanted.get(key)
-            if allowed is None:
-                made.append(everything)
-                continue
-            made.append((
-                0 if allowed.introduced is None else bisect_left(keys, allowed.introduced.key),
-                len(keys) if allowed.fixed is None else bisect_left(keys, allowed.fixed.key)))
+        everything = (0, len(keys))
+        made = [everything] * len(self.packages[holder].versions)
+        wanted = self.asks(holder).get(key)
+        if wanted:
+            for i, allowed in wanted[1].items():
+                made[i] = (
+                    0 if allowed.introduced is None else bisect_left(keys, allowed.introduced.key),
+                    everything[1] if allowed.fixed is None
+                    else bisect_left(keys, allowed.fixed.key))
         return made
