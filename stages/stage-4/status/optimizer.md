@@ -12,11 +12,10 @@
   quarter speed, as the starting policy alone does.
 
 ## In progress
-- Handed off to reviewer and lead for `BRANCH_ACCEPT`. No module commits while under review.
+- Nothing. The reviewer accepted 3d9d5a2 (BRANCH_ACCEPT); the lead's merge is next.
 
 ## Next
-- Fix any rejection in a new commit. If a late backend change lands before the stage closes,
-  re-run the benchmark once and refresh `results.json`.
+- If a late backend change lands before the stage closes, re-run the benchmark once and refresh `results.json`.
 
 ## Last commit
 - See `git log seat/optimizer`; planner code last changed at eb6680b.
