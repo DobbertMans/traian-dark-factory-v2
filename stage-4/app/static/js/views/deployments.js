@@ -1,7 +1,8 @@
 import { allExposures } from "../api.js";
 import { badges, ecosystemBadge, facts, idButton, packageLabel, viaText } from "../components.js";
 import { day, nextWindowDays, num } from "../domain.js";
-import { el, field, notice, table } from "../dom.js";
+import { el, field, notice, replace, table } from "../dom.js";
+import { createAcceptSection } from "./accept.js";
 import { createFreezeSection } from "./freeze.js";
 import { createLookup } from "./lookup.js";
 
@@ -18,6 +19,18 @@ function render(ctx, { deployment, exposures, complete, asOf }) {
   const today = historic ? asOf : ctx.today();
   const openFor = (p) => exposures.filter((e) => e.package === p.package && e.ecosystem === p.ecosystem).length;
   const upcoming = today === null || historic ? null : nextWindowDays(deployment.windows, today);
+  const exposureList = el("div", {});
+  const renderExposures = (list) => replace(exposureList, list.length
+    ? table("Exposures of this deployment", [
+      { label: "Advisory", render: (e) => (ops ? idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) : e.advisory_id) },
+      { label: "Package", render: (e) => el("span", {}, ecosystemBadge(e), ` ${e.package} ${e.version}`) },
+      { label: "Brought in by", render: viaText },
+      { label: "Opened", numeric: true, render: (e) => day(e.opened_day) },
+      { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
+      { label: "Status", render: (e) => badges(e, today) },
+    ], list)
+    : notice("This deployment has no open exposures."));
+  renderExposures(exposures);
   return [
     historic ? notice(`This is how the deployment stood at the end of day ${asOf}.`, "info") : null,
     el("section", { class: "card stack-s" },
@@ -31,17 +44,11 @@ function render(ctx, { deployment, exposures, complete, asOf }) {
         ["Open exposures", `${num(exposures.length)}${complete ? "" : "+"}`],
       ])),
     historic ? null : createFreezeSection(ctx.session(), deployment.deployment_id, today),
-    el("section", { class: "card" }, el("h3", {}, "Open exposures"),
-      exposures.length
-        ? table("Exposures of this deployment", [
-          { label: "Advisory", render: (e) => (ops ? idButton(e.advisory_id, `Open advisory ${e.advisory_id}`, ctx.openAdvisory) : e.advisory_id) },
-          { label: "Package", render: (e) => el("span", {}, ecosystemBadge(e), ` ${e.package} ${e.version}`) },
-          { label: "Brought in by", render: viaText },
-          { label: "Opened", numeric: true, render: (e) => day(e.opened_day) },
-          { label: "Fix by", numeric: true, render: (e) => day(e.fix_by) },
-          { label: "Status", render: (e) => badges(e, today) },
-        ], exposures)
-        : notice("This deployment has no open exposures.")),
+    historic ? null : createAcceptSection(ctx.session(), deployment.deployment_id, exposures, today, async () => {
+      const { all } = await allExposures(ctx.session().api, { deploymentId: deployment.deployment_id });
+      renderExposures(all);
+    }),
+    el("section", { class: "card" }, el("h3", {}, "Open exposures"), exposureList),
     el("section", { class: "card" }, el("h3", {}, "What it runs"),
       deployment.packages.length
         ? table("Packages from the latest scan", [

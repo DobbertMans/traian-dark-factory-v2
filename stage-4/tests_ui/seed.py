@@ -57,6 +57,8 @@ def seed(base: str) -> None:
     call(base, "/deployments/svc-01/scans", {"day": 12, "packages": [
         {"package": "client", "version": "1.0.0"}, {"package": "libz", "version": "1.0.0"},
         {"ecosystem": "wren", "package": "openssl", "version": "1.0.0"}]}, SCANNER)
+    # Stage 4: the team accepts one of its exposures.
+    call(base, "/acceptances", {"deployment_id": "svc-01", "advisory_id": "ADV-2", "until": 40, "day": 12}, OPS)
 
 
 if __name__ == "__main__":

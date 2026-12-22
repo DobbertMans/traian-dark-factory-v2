@@ -1,5 +1,4 @@
 // Wiring: session, navigation and view lifecycle.
-import { createApi } from "./api.js";
 import { createConnectBar } from "./connect.js";
 import { initTheme } from "./theme.js";
 import { createAdvisoriesView } from "./views/advisories.js";
@@ -66,19 +65,9 @@ function navigate(name) {
 
 function setSession(session) {
   // The API lists no releases, freezes or yanks, so a session remembers its own.
-  app.session = session && { freezes: [], yanks: [], releases: [], ...session };
+  app.session = session && { freezes: [], yanks: [], releases: [], revisions: [], acceptances: [], ...session };
   app.today = null;
   for (const view of Object.values(views)) view.reset();
-}
-
-async function checkHealth() {
-  const health = byId("health");
-  try {
-    await createApi("").health();
-    health.textContent = "● Service ready";
-  } catch {
-    health.textContent = "○ Service unreachable";
-  }
 }
 
 initTheme(byId("theme-toggle"));
@@ -93,4 +82,3 @@ const connectBar = createConnectBar({
 window.addEventListener("hashchange", route);
 window.addEventListener("popstate", route);
 route();
-checkHealth();
