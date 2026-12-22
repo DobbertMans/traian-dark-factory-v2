@@ -17,8 +17,9 @@ class Site:
     """`choices`: for each package with an open exposure that some value closes, the mask of
     those values and the values themselves, best first."""
 
-    def __init__(self, catalog: Catalog, deployment: Deployment, wait: int):
+    def __init__(self, catalog: Catalog, deployment: Deployment, wait: int, trust: int):
         self.catalog, self.deployment, self.wait = catalog, deployment, wait
+        self.trust = trust                  # in a hundred: that the team carries upgrades out
         running = deployment.packages
         self.names = sorted(running)
         index = {key: i for i, key in enumerate(self.names)}
@@ -83,9 +84,11 @@ class Site:
             for advisory in closed:
                 exposure = deployment.exposures.get(advisory.advisory_id)
                 due = exposure.fix_by if exposure else advisory.fix_by(catalog.day)
-                worth += catalog.factor(advisory, due)
-            found = worth * deployment.criticality * self.wait * catalog.damp(key) \
-                // catalog.scale
+                until = deployment.accepted_until(advisory.advisory_id, catalog.day)
+                worth += catalog.factor(advisory, due,
+                                        0 if until is None else until - catalog.day + 1)
+            found = worth * deployment.criticality * self.wait * catalog.damp(key) * self.trust \
+                // (catalog.scale * 100)
             self._values[(i, a)] = found
         return found
 

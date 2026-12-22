@@ -1,4 +1,4 @@
-"""Choosing a day's upgrades (§1 rules 3 and 4, §10, and the plans of stages 2 and 3).
+"""Choosing a day's upgrades (§1 rules 3 and 4, §10, and the plans of stages 2 to 4).
 
 Contract: ``plan_day(state_snapshot, day, slots)`` returns the plan's upgrades. It satisfies
 rules 3 and 4, does not modify the snapshot and is a pure function of its arguments.

@@ -1,7 +1,7 @@
 """Rules 3 and 4 and latency of the planner on snapshots the harness does not make.
 
-    python stage-3/bench/stress.py fuzz [CASES]     # small fleets against brute force
-    python stage-3/bench/stress.py volume           # spec §2 data volume
+    python stage-4/bench/stress.py fuzz [CASES]     # small fleets against brute force
+    python stage-4/bench/stress.py volume           # spec §2 data volume
 
 `volume` also times one ecosystem's chain of 25 and 30 packages that must all move together.
 It draws: 300 deployments x 30 packages, 100 packages over the four ecosystems, 3,000
@@ -22,8 +22,9 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Freeze,  # noqa: E402
-                        PackageId, Range, Release, Requirement, Scan, Settings)
+from app.domain import (Acceptance, Advisory, Deployment, Exposure,  # noqa: E402
+                        FleetSnapshot, Freeze, PackageId, Plan, Range, Release, Requirement,
+                        Revision, Scan, Settings, Upgrade)
 from app.planner_lib.policy import plan  # noqa: E402
 from app.versions import ECOSYSTEMS, parse_version  # noqa: E402
 
@@ -87,7 +88,8 @@ def violation(snapshot, day: int, slots: int, plan: list, requires,
         done = moved.get(deployment_id, {})
         open_keys = [k for k in sorted(deployment.packages) if k not in done]
         options = [[None, *newer(snapshot, deployment, k)] for k in open_keys]
-        exposed = [snapshot.advisories[a] for a in deployment.exposures]
+        exposed = [snapshot.advisories[a] for a in deployment.exposures     # not accepted
+                   if deployment.accepted_until(a, day) is None]
         for chosen in itertools.product(*options):
             extra = {k: v for k, v in zip(open_keys, chosen) if v is not None}
             if not any(a.package in extra and not a.affects(extra[a.package])
@@ -111,10 +113,32 @@ def requirer(snapshot):
 
 def deployment_of(deployment_id, team, criticality, packages, freezes=()):
     return Deployment(deployment_id, team, [Settings(0, criticality, tuple(range(7)))],
-                      [Scan(0, packages)], {}, [], list(freezes))
+                      [Scan(0, 0, 0, packages)], freezes=list(freezes))
 
 
-def snapshot_of(releases, installable, advisories, deployments, day, needs) -> FleetSnapshot:
+def advisory_of(advisory_id, key, ranges, severity, likelihood, published, exploited):
+    return Advisory(advisory_id, key, ranges, severity, likelihood, published, exploited,
+                    revisions=[Revision(published, 0, ranges, severity)])
+
+
+def history(rng: random.Random, snapshot_day: int, deployments: dict, releases: dict) -> dict:
+    """A plan of the day before, some of it carried out: what team trust is judged by."""
+    upgrades = [Upgrade(d.deployment_id, k, releases[k][rng.randrange(len(releases[k]))])
+                for d in deployments.values() for k in d.packages if rng.random() < 0.3]
+    return {snapshot_day - 1: Plan(snapshot_day - 1, len(upgrades), tuple(upgrades))}
+
+
+def accept(rng: random.Random, day: int, deployments: dict, share: float) -> None:
+    """Some of the exposures are accepted: for a while yet, or until before today."""
+    for deployment in deployments.values():
+        for advisory_id in deployment.exposures:
+            if rng.random() < share:
+                last = day + rng.randint(-3, 9)
+                deployment.acceptances[advisory_id] = [Acceptance(min(last, day) - 2, last)]
+
+
+def snapshot_of(releases, installable, advisories, deployments, day, needs,
+                plans=None) -> FleetSnapshot:
     by_package: dict = {k: {} for k in releases}
     for advisory in advisories:
         by_package[advisory.package][advisory.advisory_id] = advisory
@@ -123,13 +147,12 @@ def snapshot_of(releases, installable, advisories, deployments, day, needs) -> F
             for advisory in by_package[key].values():
                 if advisory.affects(v):
                     deployment.exposures[advisory.advisory_id] = Exposure(
-                        deployment.deployment_id, advisory.advisory_id, 0,
-                        advisory.fix_by(0))
+                        deployment.deployment_id, advisory, 0, 0)
     records = {(k, v): Release(k, v, 0, None, tuple(
         Requirement(d, wanted) for d, wanted in needs.get((k, v), ())))
         for k, found in releases.items() for v in found}
     return FleetSnapshot(day, deployments, {a.advisory_id: a for a in advisories},
-                         by_package, releases, installable, records, {})
+                         by_package, releases, installable, records, plans or {})
 
 
 def small(seed: int):
@@ -156,14 +179,17 @@ def small(seed: int):
     for i in range(rng.randint(1, 6)):
         k = rng.choice(keys)
         ranges = tuple(bounds(k) for _ in range(rng.randint(1, 2)))
-        advisories.append(Advisory(f"A{i}", k, ranges, rng.randint(1, 100),
-                                   rng.randint(0, 1000), 0, rng.choice((None, 1))))
+        advisories.append(advisory_of(f"A{i}", k, ranges, rng.randint(1, 100),
+                                      rng.randint(0, 1000), 0, rng.choice((None, 1))))
     deployments = {}
     for i in range(rng.randint(1, 3)):
         run = rng.sample(keys, rng.randint(1, len(keys)))
         deployments[f"d{i}"] = deployment_of(
-            f"d{i}", "t1", rng.randint(1, 5), {k: rng.choice(releases[k]) for k in run})
-    snapshot = snapshot_of(releases, installable, advisories, deployments, 10, needs)
+            f"d{i}", rng.choice(("t1", "t2")), rng.randint(1, 5),
+            {k: rng.choice(releases[k]) for k in run})
+    snapshot = snapshot_of(releases, installable, advisories, deployments, 10, needs,
+                           history(rng, 10, deployments, releases))
+    accept(rng, 10, deployments, rng.choice((0.0, 0.3, 0.8)))
     return snapshot, rng.randint(0, 4)
 
 
@@ -208,9 +234,9 @@ def large(shape: str, seed: int = 1):
     for i in range(600):
         key = running[i % 30] if shape != "mild" else keys[i % 100]
         cut = rng.randint(5, 29)
-        advisories.append(Advisory(f"A{i:03}", key, (Range(None, releases[key][cut]),),
-                                   rng.randint(1, 100), rng.randint(0, 1000),
-                                   rng.randrange(179), rng.choice((None, None, 100))))
+        advisories.append(advisory_of(f"A{i:03}", key, (Range(None, releases[key][cut]),),
+                                      rng.randint(1, 100), rng.randint(0, 1000),
+                                      rng.randrange(179), rng.choice((None, None, 100))))
     deployments = {}
     for i in range(300):
         deployment_id = f"d{i:03}"
@@ -220,7 +246,10 @@ def large(shape: str, seed: int = 1):
         freezes = [Freeze(deployment_id, 180, 182)] if i % 10 == 0 else []
         deployments[deployment_id] = deployment_of(
             deployment_id, f"t{i % 20}", rng.randint(1, 5), packages, freezes)
-    return snapshot_of(releases, installable, advisories, deployments, 179, needs)
+    snapshot = snapshot_of(releases, installable, advisories, deployments, 179, needs,
+                           history(rng, 179, deployments, releases))
+    accept(rng, 179, deployments, 0.1)
+    return snapshot
 
 
 def one_chain(packages: int, deployments: int, releases_each: int = 2):
@@ -234,7 +263,8 @@ def one_chain(packages: int, deployments: int, releases_each: int = 2):
         for n, v in enumerate(releases[k]):
             upper = releases[after][n + 1] if n + 1 < releases_each else None
             needs[(k, v)] = ((after, Range(releases[after][n], upper)),)
-    advisory = Advisory("A0", keys[0], (Range(None, releases[keys[0]][-1]),), 90, 500, 0, None)
+    advisory = advisory_of("A0", keys[0], (Range(None, releases[keys[0]][-1]),), 90, 500, 0,
+                           None)
     fleet = {f"d{i:03}": deployment_of(f"d{i:03}", "t1", 3, {k: releases[k][0] for k in keys})
              for i in range(deployments)}
     return snapshot_of(releases, releases, [advisory], fleet, 10, needs)
