@@ -17,7 +17,6 @@ in `Params`; the clock only guards a machine far slower than the counts assume.
 from __future__ import annotations
 
 import time
-from bisect import bisect_left
 
 from app.domain import FleetSnapshot, Upgrade
 
@@ -181,19 +180,12 @@ def ride(sites: dict, taken: set, assigned: dict) -> None:
         for i, key in enumerate(site.names):
             if i in moved or key not in released:
                 continue
-            residual = catalog.residual(key)
-            current = catalog.packages[key].position(site.versions[i][0])
-            positions, best = site.positions[i], None
-            for position in released[key]:
-                a = bisect_left(positions, position, 1)
-                if a < len(positions) and positions[a] == position and site.full[i] >> a & 1 \
-                        and residual[position] <= residual[current] \
-                        and site.fits(moved, i, a):
-                    rank = (residual[position], -a)
-                    if best is None or rank < best[0]:
-                        best = rank, a
-            if best:
-                moved[i] = best[1]
+            residual, current = catalog.residual(key), site.current[i]
+            joins = [(residual[a], -a) for a in released[key]
+                     if a > current and site.full[i] >> a & 1 and residual[a] <= residual[current]
+                     and site.fits(moved, i, a)]
+            if joins:
+                moved[i] = -min(joins)[1]
 
 
 def plan(snapshot: FleetSnapshot, day: int, slots: int,
@@ -211,7 +203,8 @@ def plan(snapshot: FleetSnapshot, day: int, slots: int,
         site = sites[d]
         if not site.holds(moved):
             raise AssertionError(f"a requirement would break on {d}")
-        chosen[d] = {site.names[i]: site.versions[i][a] for i, a in sorted(moved.items())}
+        chosen[d] = {site.names[i]: site.catalog.packages[site.names[i]].versions[a]
+                     for i, a in sorted(moved.items())}
     if len(taken) < slots:
         upgrades = walk(snapshot, day, slots, chosen)
     else:

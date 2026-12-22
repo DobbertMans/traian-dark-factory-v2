@@ -6,12 +6,11 @@ criticality, windows, fix-by days and in which packages they run. Arithmetic is 
 from __future__ import annotations
 
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from dataclasses import dataclass
 
 from app.domain import (EXPLOITED_FACTOR as EXPLOITED, OVERDUE_FACTOR as OVERDUE,
                         Advisory, FleetSnapshot, PackageId)
-from app.versions import Version
 
 from .model import bits, fix_days, packages_of
 
@@ -31,11 +30,11 @@ class Params:
     spread: int = 2             # less priority for packages that keep drawing advisories
     exponent: float = 0.8       # a set of slots scores gain / slots ** exponent
     # Bounds. Work is counted in packages revised by arc consistency and bounds a whole plan's
-    # proposals, at four times what a harness quarter needs. Only on a machine much slower than
+    # proposals, at one and a half times the most any harness quarter measured needs. Only on a machine much slower than
     # that count assumes does the clock cut in: `seconds` after the plan was begun, proposals
     # stop searching, and a plan may then differ from a faster machine's.
     nodes: int = 300            # search nodes for one exposed package
-    work: int = 40_000
+    work: int = 60_000
     seconds: float = 0.55
 
 
@@ -119,7 +118,9 @@ class Catalog:
         self._covered: dict = {}
         self._moves: dict = {}
         self._factors: dict = {}
-        self._domains: dict = {}
+        self._needs: dict = {}
+        self._installable: dict = {}
+        self._newer: dict = {}
         self._pairs: dict = {}
 
     # -- worth ------------------------------------------------------------------------
@@ -182,53 +183,55 @@ class Catalog:
         return max(self.scale // 10, self.scale - self.params.spread * share)
 
     # -- requirements -----------------------------------------------------------------
+    # A version is named by its position among its package's releases, a set of versions by
+    # the mask of their positions.
 
-    def requires(self, key: PackageId, version: Version) -> dict:
-        record = self.snapshot.release_records.get((key, version))
-        return {} if record is None else {r.package: r.range for r in record.requires}
-
-    def domain(self, key: PackageId, current: Version) -> tuple:
-        """What a deployment running `current` of `key` may run after today: the versions
-        (the current one first, then newer ones ascending), their release positions, their
-        requirements, every package any of them requires, and their sort keys."""
-        found = self._domains.get((key, current.key))
+    def needs(self, key: PackageId) -> list:
+        """What each release of the package requires, as {package: range}."""
+        found = self._needs.get(key)
         if found is None:
-            versions, positions = [current], [None]
-            needs = [self.requires(key, current)]
-            package = self.packages.get(key)
-            if package is not None:
-                for i in range(bisect_right(package.keys, current.key), len(package.keys)):
-                    if i not in package.gone:
-                        versions.append(package.versions[i])
-                        positions.append(i)
-                        needs.append(self.requires(key, versions[-1]))
-            deps = tuple(sorted({dep for wanted in needs for dep in wanted}))
-            keys = [v.key for v in versions]
-            found = self._domains[(key, current.key)] = (versions, positions, needs, deps, keys)
+            records = self.snapshot.release_records
+            found = self._needs[key] = [
+                {r.package: r.range for r in records[key, version].requires}
+                for version in self.packages[key].versions]
         return found
 
-    def pair(self, u: PackageId, u_now: Version, v: PackageId, v_now: Version) -> tuple:
-        """Which values of two linked packages go together (0 is "stay"): for each value of
-        one, the mask of the other's, both ways. Staying both is always fine."""
-        found = self._pairs.get((u, u_now.key, v, v_now.key))
+    def newer(self, key: PackageId, current: int) -> tuple:
+        """What a deployment running release `current` may move to, requirements aside, and
+        every package that release or one of those requires."""
+        found = self._newer.get((key, current))
         if found is None:
-            first, second = self.domain(u, u_now), self.domain(v, v_now)
-            on_v = self._accepted(first, v, second[4])      # values of v each of u allows
-            on_u = self._accepted(second, u, first[4])
-            forward = [m & t for m, t in zip(masks(on_v), transposed(on_u, len(first[4])))]
-            back = [m & t for m, t in zip(masks(on_u), transposed(on_v, len(second[4])))]
-            forward[0] |= 1
-            back[0] |= 1
-            found = self._pairs[(u, u_now.key, v, v_now.key)] = (forward, back)
-            self._pairs[(v, v_now.key, u, u_now.key)] = (back, forward)
+            package = self.packages[key]
+            installable = self._installable.get(key)
+            if installable is None:
+                installable = self._installable[key] = sum(
+                    1 << i for i in range(len(package.versions)) if i not in package.gone)
+            later = installable & -2 << current
+            needs = self.needs(key)
+            deps = {dep for i in bits(later | 1 << current) for dep in needs[i]}
+            found = self._newer[(key, current)] = (later, tuple(sorted(deps)))
         return found
 
-    @staticmethod
-    def _accepted(holder: tuple, key: PackageId, keys: list) -> list:
-        """For each value of `holder`, the run of values of `key` its requirement allows: the
-        values of a domain ascend, so a range holds neighbouring ones."""
+    def pair(self, u: PackageId, v: PackageId) -> tuple:
+        """Which releases of two packages go together: for each release of one, the mask of
+        the other's that satisfy its requirement and whose requirement it satisfies; both
+        ways round."""
+        found = self._pairs.get((u, v))
+        if found is None:
+            on_v = self._accepted(u, v)         # releases of v each of u allows
+            on_u = self._accepted(v, u)
+            forward = [m & t for m, t in zip(masks(on_v), transposed(on_u, len(on_v)))]
+            back = [m & t for m, t in zip(masks(on_u), transposed(on_v, len(on_u)))]
+            found = self._pairs[(u, v)] = (forward, back)
+            self._pairs[(v, u)] = (back, forward)
+        return found
+
+    def _accepted(self, holder: PackageId, key: PackageId) -> list:
+        """For each release of `holder`, the run of releases of `key` its requirement allows:
+        releases ascend, so a range holds neighbouring ones."""
+        keys = self.packages[key].keys
         made, everything = [], (0, len(keys))
-        for wanted in holder[2]:
+        for wanted in self.needs(holder):
             allowed = wanted.get(key)
             if allowed is None:
                 made.append(everything)

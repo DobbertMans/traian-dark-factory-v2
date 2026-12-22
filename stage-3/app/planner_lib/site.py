@@ -1,8 +1,9 @@
 """One deployment's upgrades as a constraint problem.
 
-Its packages are variables whose value 0 is "leave as it is" and whose other values are the
-newer releases that may be installed; two packages are linked when a release of one requires
-the other. Rule 3 says that every linked pair goes together.
+Its packages are variables. A value is a release, named by its position among the package's
+releases: the running one is "leave as it is", the others are the newer releases that may be
+installed. Two packages are linked when such a release of one requires the other. Rule 3 says
+that every linked pair goes together, unless both are left as they are.
 """
 from __future__ import annotations
 
@@ -21,24 +22,23 @@ class Site:
         running = deployment.packages
         self.names = sorted(running)
         index = {key: i for i, key in enumerate(self.names)}
-        self.versions, self.positions, self.full, needed = [], [], [], []
+        self.current, self.full, needed = [], [], []
         for key in self.names:
-            versions, positions, wanted, deps, _ = catalog.domain(key, running[key])
-            self.versions.append(versions)
-            self.positions.append(positions)
+            current = catalog.packages[key].position(running[key])
+            later, deps = catalog.newer(key, current)
             needed.append(deps)
-            mask = 1
-            for a in range(1, len(versions)):
-                if all(dep in index for dep in wanted[a]):   # a plan adds no package
+            needs, mask = catalog.needs(key), 1 << current
+            for a in bits(later):
+                if all(dep in index for dep in needs[a]):   # a plan adds no package
                     mask |= 1 << a
+            self.current.append(current)
             self.full.append(mask)
         self.allow: list[dict] = [{} for _ in self.names]    # allow[u][v][a]: mask of v
         for u, deps in enumerate(needed):
             for dep in deps:
                 v = index.get(dep)
                 if v is not None and v != u and v not in self.allow[u]:
-                    self.allow[u][v], self.allow[v][u] = catalog.pair(
-                        self.names[u], self.versions[u][0], dep, self.versions[v][0])
+                    self.allow[u][v], self.allow[v][u] = catalog.pair(self.names[u], dep)
         self.component: list = [None] * len(self.names)      # packages linked to each other
         for i in range(len(self.names)):
             if self.component[i] is None:
@@ -63,18 +63,14 @@ class Site:
     def _closers(self, i: int) -> list:
         """The values of package `i` that close an exposure of its running release, those
         leaving least open first; the same for every deployment that runs it."""
-        catalog, key, current = self.catalog, self.names[i], self.versions[i][0]
-        found = catalog.closers.get((key, current.key))
+        catalog, key, current = self.catalog, self.names[i], self.current[i]
+        found = catalog.closers.get((key, current))
         if found is None:
-            found = catalog.closers[(key, current.key)] = []
-            package = catalog.packages.get(key)
-            position = None if package is None else package.position(current)
-            if position is not None and catalog.covered(key)[position]:
-                held, covered = catalog.covered(key)[position], catalog.covered(key)
-                residual, positions = catalog.residual(key), self.positions[i]
-                found.extend(a for a in range(1, len(self.versions[i]))
-                             if held & ~covered[positions[a]])
-                found.sort(key=lambda a: (residual[positions[a]], -a))
+            covered, residual = catalog.covered(key), catalog.residual(key)
+            held = covered[current]
+            found = catalog.closers[(key, current)] = sorted(
+                (a for a in bits(catalog.newer(key, current)[0]) if held & ~covered[a]),
+                key=lambda a: (residual[a], -a))
         return found
 
     def value(self, i: int, a: int) -> int:
@@ -82,8 +78,7 @@ class Site:
         found = self._values.get((i, a))
         if found is None:
             catalog, key, deployment = self.catalog, self.names[i], self.deployment
-            current = catalog.packages[key].position(self.versions[i][0])
-            closed, cost = catalog.move(key, current, self.positions[i][a])
+            closed, cost = catalog.move(key, self.current[i], a)
             worth = -cost
             for advisory in closed:
                 exposure = deployment.exposures.get(advisory.advisory_id)
@@ -98,14 +93,15 @@ class Site:
         """Upgrades with equal slot keys share one slot."""
         key = self.names[i]
         if key.ecosystem != UNSHARED_ECOSYSTEM:
-            return 1, key, self.positions[i][a], ""
-        return 0, key, self.positions[i][a], self.deployment.deployment_id
+            return 1, key, a, ""
+        return 0, key, a, self.deployment.deployment_id
 
     # -- search -----------------------------------------------------------------------
 
     def fits(self, assigned: dict, i: int, a: int) -> bool:
         """Whether `i` may move to value `a` beside `assigned`, nothing else moving."""
-        return all(table[a] >> assigned.get(v, 0) & 1 for v, table in self.allow[i].items())
+        return all(table[a] >> assigned.get(v, self.current[v]) & 1
+                   for v, table in self.allow[i].items())
 
     def holds(self, moved: dict) -> bool:
         """Rule 3 for this deployment's upgrades `moved`."""
@@ -127,6 +123,8 @@ class Site:
                     support = 0
                     for a in bits(here):
                         support |= table[a]
+                    if here >> self.current[u] & 1:       # both may stay as they are
+                        support |= 1 << self.current[v]
                     supports[(u, v, here)] = support
                 narrowed = domains[v] & support
                 if narrowed != domains[v]:
@@ -161,7 +159,7 @@ class Site:
             need, branch, width = set(), None, 0
             for i in members:
                 dom = domains[i]
-                if dom & 1 or i in assigned:
+                if dom >> self.current[i] & 1 or i in assigned:
                     continue
                 if dom & (dom - 1):                 # must move, to one of several releases
                     size = dom.bit_count()
@@ -175,14 +173,13 @@ class Site:
                 return None
             if branch is None:
                 return {i: domains[i].bit_length() - 1 for i in members
-                        if not domains[i] & 1 and i not in assigned}
+                        if not domains[i] >> self.current[i] & 1 and i not in assigned}
             if branch == seed:
                 values = order
             else:
                 residual = self.catalog.residual(self.names[branch])
-                positions = self.positions[branch]
                 values = sorted(bits(domains[branch]), key=lambda a: (
-                    self.slot(branch, a) not in taken, residual[positions[a]], -a))
+                    self.slot(branch, a) not in taken, residual[a], -a))
             for a in values:
                 if domains[branch] >> a & 1:
                     child = list(domains)
