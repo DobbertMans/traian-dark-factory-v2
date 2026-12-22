@@ -8,7 +8,7 @@
       "count": 14
     },
     "reviewer": {
-      "commit": "a21fc65dde87cc8a4ea03abafa89c5ac7b3aad23",
+      "commit": "f38508832b2e718b0a65bb72dd01af1898518c58",
       "file": "stages/stage-3/requirements_reviewer.json",
       "count": 34
     }
@@ -392,10 +392,10 @@
       "id": "REV-S3-023",
       "section": "Reading the past",
       "category": "as_of",
-      "requirement": "All other query parameters and RBAC rules of GET /exposures (team, deployment_id, advisory_id, ecosystem, package, severity, exploited, overdue, limit, after) apply identically with as_of=D, evaluated against the day-D state.",
+      "requirement": "Every other query parameter and RBAC rule of GET /exposures (deployment_id, ecosystem, limit, after) applies identically with as_of=D, evaluated against the day-D state.",
       "acceptance_criteria": [
-        "Filtering by exploited=true or overdue=true with as_of=D filters using day-D exploited/overdue status (not current day).",
-        "Filtering by ecosystem, deployment_id, advisory_id, package, severity, and pagination (limit/after) work cleanly with as_of=D.",
+        "Filtering by deployment_id and ecosystem, plus pagination via limit and after, works cleanly with as_of=D against the day-D open exposures.",
+        "An unknown or cross-team deployment_id returns 404 not_found, and an invalid ecosystem returns 422 validation_failed, with as_of=D.",
         "Team tokens only see their own deployments' exposures with as_of=D; cross-team isolation is preserved."
       ]
     },

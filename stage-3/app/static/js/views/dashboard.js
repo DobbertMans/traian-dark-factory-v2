@@ -1,6 +1,6 @@
 // The required operations dashboard: fleet summary and the first 50 exposures.
 import { describeError, isAuthError } from "../api.js";
-import { idButton } from "../components.js";
+import { idButton, viaText } from "../components.js";
 import { el, notice, replace, skeleton } from "../dom.js";
 
 const ROWS = 50;
@@ -38,6 +38,7 @@ export function createDashboardView(section, ctx) {
       cell("Advisory", idButton(exposure.advisory_id, `Open advisory ${exposure.advisory_id}`, ctx.openAdvisory)),
       cell("Package", value("package", `${exposure.ecosystem} ${exposure.package}`)),
       cell("Version", value("version", exposure.version)),
+      cell("Brought in by", viaText(exposure)),
       cell("Fix by (day)", value("due", String(exposure.fix_by)), true),
       cell("State", value("state", state, `badge ${STATE_STYLE[state]}`)));
   }
