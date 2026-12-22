@@ -86,6 +86,8 @@ class TestDomainExposuresPlansRisk(unittest.TestCase):
                     "likelihood": likelihood,
                     "published_day": day,
                     "exploited_day": None,
+                    "amended_day": None,
+                    "withdrawn_day": None,
                 }
             },
         )
