@@ -79,6 +79,13 @@ def test_oldest_fix_of_the_heaviest_exposure_first():
     assert plan(fleet(LIBZ, TWO_VERSIONS, TWO_FIXES), 5) == [("d2", "libz", "2.0"), ("d1", "libz", "1.1")]
 
 
+def test_accepted_exposures_are_left_off():
+    snapshot = fleet(LIBZ, TWO_VERSIONS, TWO_FIXES, accepted=[("d2", "B")])
+    assert plan(snapshot, 5) == [("d1", "libz", "1.1")]
+    snapshot = fleet(LIBZ, TWO_VERSIONS, TWO_FIXES, accepted=[("d1", "A"), ("d1", "B"), ("d2", "B")])
+    assert plan(snapshot, 5) == []
+
+
 def test_yanked_releases_are_passed_over():
     releases = {**LIBZ, ("libz", "1.1"): None}
     snapshot = fleet(releases, {"d1": (1, {"libz": "1.0"})}, {"A": ("libz", None, "1.1")})
@@ -133,7 +140,11 @@ def random_fleet(rng):
         for n in range(3)
     }
     advisories = {f"A{n}": (rng.choice(NAMES), None, rng.choice(("2.0", "3.0"))) for n in range(4)}
-    return fleet(releases, deployments, advisories)
+    accepted = [
+        (d, a) for (d, (_, running)), (a, (name, _, fixed)) in itertools.product(
+            deployments.items(), advisories.items())
+        if running.get(name, fixed) < fixed and rng.random() < 0.2]
+    return fleet(releases, deployments, advisories, accepted)
 
 
 def possible_sets(snapshot, deployment, planned):
@@ -156,8 +167,11 @@ def requirements_hold(snapshot, deployment, upgrades):
 
 
 def closes(snapshot, deployment, upgrades):
-    advisories = [snapshot.advisories[a] for a in deployment.exposures]
-    return any(a.package in upgrades and not a.affects(upgrades[a.package]) for a in advisories)
+    """Whether they close an exposure whose risk is not accepted."""
+    return any(
+        a.package in upgrades and not a.affects(upgrades[a.package])
+        for a in map(snapshot.advisories.get, deployment.exposures)
+        if deployment.accepted_until(a.advisory_id, 0) is None)
 
 
 @pytest.mark.parametrize("seed", range(150))
@@ -184,7 +198,7 @@ def test_the_first_set_is_the_smallest(seed):
     for deployment in snapshot.deployments.values():
         for exposure in deployment.exposures.values():
             only = Deployment(deployment.deployment_id, "t", deployment.settings, deployment.scans,
-                              {exposure.advisory_id: exposure})
+                              {exposure.advisory_id: exposure}, acceptances=deployment.acceptances)
             sizes = [len(s) for s in possible_sets(snapshot, only, []) if closes(snapshot, only, s)]
             planned = starting_plan(replace(snapshot, deployments={"d": only}), 0, 9)
             assert len(planned) == min(sizes, default=0)
