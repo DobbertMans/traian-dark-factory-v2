@@ -67,7 +67,8 @@
       "requirement": "Every advisory record returned by the API shows its current ranges and severity and always carries amended_day (day of its last amendment, or null) and withdrawn_day (day of its withdrawal, or null).",
       "acceptance_criteria": [
         "POST /advisories returns amended_day: null and withdrawn_day: null.",
-        "POST /advisories/{id}/amendments returns updated ranges/severity, amended_day equal to the amendment's day, and withdrawn_day: null.",
+        "GET /advisories/{id} returns current ranges/severity alongside amended_day (or null) and withdrawn_day (or null).",
+        "POST /advisories/{id}/amendments returns updated ranges/severity (severity 0..100, 1..10 ranges), amended_day equal to the amendment's day, and withdrawn_day: null.",
         "POST /advisories/{id}/withdrawal returns current ranges/severity, preserved amended_day (or null), and withdrawn_day equal to the withdrawal's day.",
         "POST /advisories/{id}/exploited returns current ranges/severity, preserved amended_day, and withdrawn_day: null."
       ]
@@ -122,7 +123,7 @@
       "category": "timeline",
       "requirement": "Restated Rule 5: an exposure's fix_by is opened_day plus the §9 SLA days for the advisory's severity on the day read (highest accepted day for current reads, or as_of for historical reads).",
       "acceptance_criteria": [
-        "Amending an advisory's severity (e.g., 50 -> 90, changing §9 SLA from +30 to +3 days) on day D updates fix_by (and overdue/OVERDUE_FACTOR) for open exposures when read on days >= D.",
+        "Amending an advisory's severity (e.g., 50 -> 90, changing §9 SLA from +90 to +7 days; §9 bands: >=90: +7, 70..89: +30, 40..69: +90, <40: +180) on day D updates fix_by (and overdue/OVERDUE_FACTOR) for open exposures when read on days >= D.",
         "Reading historical as_of < D still computes fix_by using the advisory's severity at the end of day as_of (pre-amendment severity).",
         "Amending severity back down lengthens fix_by accordingly on days >= that amendment's day."
       ]
