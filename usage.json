@@ -1,0 +1,24 @@
+{
+  "workspace": "merged from separate computers: builder-core, optimizer (builder-ui pending)",
+  "sessions": 2,
+  "models": {
+    "claude-opus-5-6": {
+      "input": 420,
+      "cache_write": 1411555,
+      "cache_read": 35337004,
+      "output": 356364,
+      "first": "2026-12-21T21:48:27.260Z",
+      "last": "2026-12-22T08:43:23.700Z",
+      "sessions": 1
+    },
+    "claude-sonnet-5-6": {
+      "input": 772,
+      "cache_write": 1041140,
+      "cache_read": 77514511,
+      "output": 469594,
+      "first": "2026-12-21T21:48:29.148Z",
+      "last": "2026-12-22T08:43:22.758Z",
+      "sessions": 1
+    }
+  }
+}

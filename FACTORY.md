@@ -146,7 +146,7 @@ The two runs used different seeds, so read the score change as a direction, not 
 |---|---|---:|---:|---:|---:|
 | builder-core | `claude-opus-5-6` | 420 | 1,411,555 | 35,337,004 | 356,364 |
 | builder-ui | `claude-sonnet-5-6` | pending | pending | pending | pending |
-| optimizer | `claude-sonnet-5-6` | pending | pending | pending | pending |
+| optimizer | `claude-sonnet-5-6` | 772 | 1,041,140 | 77,514,511 | 469,594 |
 
 | Seat | Model | Quota before | Quota after | Used |
 |---|---|---:|---:|---:|
@@ -155,6 +155,8 @@ The two runs used different seeds, so read the score change as a direction, not 
 | tester | `gemini-4-hydrogen-high` | not recorded | not recorded | not recorded |
 
 These are percentage points of each account's weekly Gemini limit, from `agy usage --json`. The snapshots were taken some time before the dispatch and several hours after the run, so they are upper limits for the run itself.
+
+`usage.json` merges the output of `harness usage` from each Claude Code seat's computer. It does not include builder-ui yet.
 
 **Cost:** the mandates list the plan behind each seat: Claude Pro for the three Claude Code seats and Google AI Pro for the three Antigravity seats. The list-price equivalent is pending the remaining token counts.
 
