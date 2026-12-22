@@ -120,7 +120,7 @@ export function createConnectBar({ dashboard, session, setSession, currentView, 
         setSession({ api, role, token });
         say(role === "team"
           ? "Connected as a team: you see your own deployments."
-          : "Feed token entered. It is checked when you publish or yank a release.");
+          : "Feed token entered. It is checked when you publish or yank a release, or revise an advisory.");
         navigate(role === "team" ? "exposures" : "releases");
       });
     });

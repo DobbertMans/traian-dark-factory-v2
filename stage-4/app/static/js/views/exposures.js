@@ -21,11 +21,12 @@ const select = (options) => el("select", {}, options.map(([value, text]) => el("
 
 export function createExposuresView(root, ctx) {
   // All view state lives in this closure.
-  const state = { cursors: [null], page: null, deploymentId: "", ecosystem: "", asOf: null, limit: 50 };
+  const state = { cursors: [null], page: null, deploymentId: "", ecosystem: "", asOf: null, known: null, limit: 50 };
 
   const deploymentInput = el("input", { type: "text", spellcheck: "false", autocapitalize: "off" });
   const ecosystemSelect = select([["", "All ecosystems"], ...ECOSYSTEMS.map((name) => [name, name])]);
   const asOfInput = el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
+  const knownInput = el("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
   const limitSelect = select([["25", "25"], ["50", "50"], ["100", "100"], ["500", "500"]]);
   limitSelect.value = String(state.limit);
   const apply = el("button", { type: "submit", class: "btn btn-primary" }, "Load exposures");
@@ -42,6 +43,7 @@ export function createExposuresView(root, ctx) {
     field("exposure-ecosystem", "Ecosystem", ecosystemSelect),
     field("exposure-limit", "Rows per page", limitSelect),
     field("exposure-as-of", "As of day (optional)", asOfInput),
+    field("exposure-known", "As known on day (optional)", knownInput),
     apply);
   const refine = el("div", { class: "row" },
     field("exposure-status", "Status on this page", statusSelect),
@@ -114,7 +116,7 @@ export function createExposuresView(root, ctx) {
     ];
     // The weight explanation uses today's records, so it is not offered for the past.
     if (ops && state.asOf === null) columns.push({ label: "Weight", render: weightCell });
-    replace(result, table(`${state.asOf === null ? "Now" : `As of the end of day ${state.asOf}`}: showing ${num(rows.length)} of ${num(state.page.exposures.length)} on this page`, columns, rows));
+    replace(result, table(`${state.asOf === null ? "Now" : `As of the end of day ${state.asOf}${state.known === null ? "" : `, as known on day ${state.known}`}`}: showing ${num(rows.length)} of ${num(state.page.exposures.length)} on this page`, columns, rows));
   }
 
   async function load() {
@@ -127,7 +129,7 @@ export function createExposuresView(root, ctx) {
       if (!result.querySelector("table")) replace(result, skeleton(5));
       result.setAttribute("aria-busy", "true");
       try {
-        const page = await session.api.exposures({ deploymentId: state.deploymentId, ecosystem: state.ecosystem, asOf: state.asOf, limit: state.limit, after });
+        const page = await session.api.exposures({ deploymentId: state.deploymentId, ecosystem: state.ecosystem, asOf: state.asOf, known: state.known, limit: state.limit, after });
         if (session.role === "ops") ctx.setToday((await session.api.summary()).day);
         if (ctx.session() !== session) return;
         state.page = page;
@@ -160,7 +162,14 @@ export function createExposuresView(root, ctx) {
       replace(result, notice("The day is a whole number of 0 or more, or empty for now.", "error"));
       return;
     }
-    state.asOf = asOfInput.value === "" ? null : Number(asOfInput.value);
+    const asOf = asOfInput.value === "" ? null : Number(asOfInput.value);
+    const known = /^\d+$/.test(knownInput.value) ? Number(knownInput.value) : null;
+    if (knownInput.validity.badInput || (knownInput.value && (known === null || asOf === null || known < asOf))) {
+      replace(result, notice("“As known on” needs an “As of” day, and cannot be earlier than it.", "error"));
+      return;
+    }
+    state.asOf = asOf;
+    state.known = known;
     state.deploymentId = id;
     state.ecosystem = ecosystemSelect.value;
     state.limit = Number(limitSelect.value);

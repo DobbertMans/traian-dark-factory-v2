@@ -19,7 +19,6 @@ a { color: var(--link); }
 .header-row { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; justify-content: space-between; padding-top: var(--s3); padding-bottom: var(--s3); }
 .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
 .header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
-.health { font-size: var(--fs-s); color: var(--muted); min-width: 10rem; }
 main { display: block; padding: var(--s4) 0 var(--s6); }
 .muted { color: var(--muted); }
 .small { font-size: var(--fs-s); }

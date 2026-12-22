@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone stdlib runner for Stage 3 Exposure black-box tests."""
+"""Standalone stdlib runner for Stage 4 Exposure black-box tests."""
 from __future__ import annotations
 
 import argparse
@@ -10,16 +10,26 @@ import unittest
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Stage 3 Exposure black-box tests.")
+    parser = argparse.ArgumentParser(description="Run Stage 4 Exposure black-box tests.")
     parser.add_argument(
         "--base-url",
         required=True,
-        help="Base URL of the running Stage 3 Exposure service (e.g. http://127.0.0.1:8000)",
+        help="Base URL of the running Stage 4 Exposure service (e.g. http://127.0.0.1:8000)",
     )
     parser.add_argument(
         "--restart-cmd",
         default="",
         help="Optional shell command that abruptly restarts the service for restart persistence tests.",
+    )
+    parser.add_argument(
+        "--stage3-url",
+        default="",
+        help="Optional base URL of a running Stage 3 service to verify live Stage-3 -> Stage-4 import transfer.",
+    )
+    parser.add_argument(
+        "--stage3-export-file",
+        default="",
+        help="Optional path to a Stage 3 export JSON file to verify Stage-3 -> Stage-4 import transfer.",
     )
     parser.add_argument(
         "--stage2-url",
@@ -52,6 +62,10 @@ def main() -> int:
     os.environ["BLACKBOX_BASE_URL"] = args.base_url.rstrip("/")
     if args.restart_cmd:
         os.environ["BLACKBOX_RESTART_CMD"] = args.restart_cmd
+    if args.stage3_url:
+        os.environ["BLACKBOX_STAGE3_URL"] = args.stage3_url.rstrip("/")
+    if args.stage3_export_file:
+        os.environ["BLACKBOX_STAGE3_EXPORT_FILE"] = args.stage3_export_file
     if args.stage2_url:
         os.environ["BLACKBOX_STAGE2_URL"] = args.stage2_url.rstrip("/")
     if args.stage2_export_file:

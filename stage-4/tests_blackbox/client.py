@@ -1,4 +1,4 @@
-"""Black-box HTTP client and pure specification helpers for Stage 3 Exposure tests."""
+"""Black-box HTTP client and pure specification helpers for Stage 4 Exposure tests."""
 from __future__ import annotations
 
 import itertools
@@ -63,6 +63,16 @@ def get_stage2_url() -> str | None:
 
 def get_stage2_export_file() -> str | None:
     path = os.environ.get("BLACKBOX_STAGE2_EXPORT_FILE", "").strip()
+    return path or None
+
+
+def get_stage3_url() -> str | None:
+    url = os.environ.get("BLACKBOX_STAGE3_URL", "").strip()
+    return url.rstrip("/") if url else None
+
+
+def get_stage3_export_file() -> str | None:
+    path = os.environ.get("BLACKBOX_STAGE3_EXPORT_FILE", "").strip()
     return path or None
 
 
@@ -479,6 +489,7 @@ def verify_plan_rules_3_and_4(
     release_requires: dict[tuple[str, str, Any], list[dict[str, Any]]],
     open_exposures: list[dict[str, Any]],
     advisories: dict[str, dict[str, Any]],
+    accepted_exposures: set[tuple[str, str]] | None = None,
     check_rule4_exhaustive: bool = True,
 ) -> list[str]:
     """Return list of Rule 3 / Rule 4 violation strings (empty means valid)."""
@@ -536,9 +547,12 @@ def verify_plan_rules_3_and_4(
         return violations
 
     # Rule 4 check: no single deployment can add a Rule-3-valid set of upgrades
-    # that fits in slots (considering shared slots) and closes an open exposure.
+    # that fits in slots (considering shared slots) and closes an unaccepted open exposure.
+    accepted_set = accepted_exposures or set()
     open_by_dep_pkg: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for exp in open_exposures:
+        if (exp["deployment_id"], exp["advisory_id"]) in accepted_set:
+            continue
         key = (exp["deployment_id"], exp["ecosystem"], exp["package"])
         open_by_dep_pkg.setdefault(key, []).append(advisories[exp["advisory_id"]])
 

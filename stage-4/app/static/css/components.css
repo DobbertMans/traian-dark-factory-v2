@@ -78,7 +78,7 @@ caption { text-align: left; font-size: var(--fs-s); color: var(--muted); padding
 th, td { padding: var(--s2); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); }
 th { font-size: var(--fs-s); color: var(--muted); overflow-wrap: normal; white-space: nowrap; }
 td .stack-s { justify-items: start; }
-.num { text-align: right; font-variant-numeric: tabular-nums; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 899px) {
   table, tbody, tr, td, caption { display: block; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

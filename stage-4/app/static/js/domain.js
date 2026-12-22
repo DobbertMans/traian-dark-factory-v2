@@ -29,16 +29,19 @@ export function fixByOffset(severity) {
 export function weigh(exposure, deployment, advisory, today) {
   const exploited = advisory.exploited_day !== null && advisory.exploited_day <= today ? 10 : 1;
   const late = today > exposure.fix_by ? 5 : 1;
+  const acceptedUntil = exposure.accepted_until ?? null;
   return {
+    acceptedUntil,
     criticality: deployment.criticality,
     severity: advisory.severity,
     exploited,
     late,
-    total: deployment.criticality * advisory.severity * exploited * late,
+    total: acceptedUntil === null ? deployment.criticality * advisory.severity * exploited * late : 0,
   };
 }
 
 export function formulaText(w) {
+  if (w.acceptedUntil !== null) return `0, because the risk is accepted until day ${w.acceptedUntil}`;
   return `criticality ${w.criticality} × severity ${w.severity} × exploited ${w.exploited} × overdue ${w.late} = ${num(w.total)}`;
 }
 
@@ -54,6 +57,8 @@ export function statusBadges(exposure, today) {
   const badges = [];
   if (exposure.overdue) badges.push(["danger", "Overdue"]);
   if (exposure.exploited) badges.push(["warn", "Exploited"]);
+  const accepted = exposure.accepted_until ?? null;
+  if (accepted !== null) badges.push(["eco", `Accepted to day ${accepted}`]);
   if (!badges.length) {
     const left = today === null ? null : exposure.fix_by - today;
     badges.push(["ok", left === null ? "Within fix-by" : left === 0 ? "Due today" : `Due in ${left} d`]);
