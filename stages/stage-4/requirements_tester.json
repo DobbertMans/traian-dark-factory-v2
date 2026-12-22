@@ -100,7 +100,7 @@
       "section": "Upgrades",
       "category": "state_transfer",
       "rule": "Stage-3 to Stage-4 import, scan/known floor, exact replay, and SIGKILL persistence",
-      "details": "POST /_test/import accepts Stage-4 exports and Stage-3 exports returning 204 (invalid/foreign document -> 422 validation_failed leaving state untouched). Imported Stage-3 advisories have amended_day: null and withdrawn_day: null, there are no acceptances, and the quarter continues from where the export left it with exact replay of pre-export §12 responses. After importing a Stage-3 export whose highest recorded day is H, any scan with day < H returns 409 stale_time, and known (as well as as_of) must be >= H (earlier -> 422 validation_failed). All Stage 4 state survives GET /_test/export -> POST /_test/import round-trips and SIGKILL restarts."
+      "details": "POST /_test/import accepts Stage-4 exports and Stage-3 exports returning 204 (invalid/foreign document -> 422 validation_failed leaving state untouched). Imported Stage-3 advisories have amended_day: null and withdrawn_day: null, there are no acceptances, and the quarter continues from where the export left it with exact replay of pre-export §12 responses. After importing a Stage-3 export whose highest recorded day is H, any scan with day < H returns 409 stale_time, and known must be >= H (earlier -> 422 validation_failed), while as_of < H remains readable from the imported Stage-3 history (Stage-1/Stage-2 exports still enforce as_of >= H per Stage 3 Upgrades). All Stage 4 state survives GET /_test/export -> POST /_test/import round-trips and SIGKILL restarts."
     },
     {
       "id": "REQ-S4-10.1",
