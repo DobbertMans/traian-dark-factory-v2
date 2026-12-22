@@ -3,17 +3,19 @@
 ## Done
 - Planner handed off at b48c567; reviewer rejected it for plan latency on 2 vCPU (subset listing
   in `best_slots`, loose clock guard).
-- Fix in a99e1cc, merged with `main` at 9440b52 and pushed. Maximum-volume plan p99 in a 2-CPU
-  container fell from 380 to about 155 ms; the single-ecosystem chain is in `bench/stress.py`.
-  Unit tests 624 passed, black-box OK, rules fuzz 0 failures.
+- Fixed in a99e1cc and measured there; `stage-3/bench/results.json` refreshed. Held-out mean
+  77.14, worst 59.37, 0 violations. Slowest plan request of `populate.py` against a 2-CPU
+  container: 168 ms. Unit tests 624 passed, black-box OK, rules fuzz 0 failures.
+- Known limit: the far tighter `dense` and `chain` shapes of `bench/stress.py` pass 1 s at a
+  quarter of this host's speed, as the starting policy alone does.
 
 ## In progress
-- Held-out benchmark on 9440b52 (started 05:30, expect about 20 minutes).
+- Handed off again to reviewer and lead. No module commits while under review.
 
 ## Next
-- Latency, stress volume, HTTP quarters, load probe, `populate.py`; write `results.json`;
-  hand off the new hash to reviewer and lead.
+- Fix any rejection in a new commit. If a late backend change lands before the stage closes,
+  re-run the benchmark once and refresh `results.json`.
 - No Stage 4 material until the lead opens it.
 
 ## Last commit
-- 9440b52 (planner code a99e1cc).
+- See `git log seat/optimizer`; planner code last changed at a99e1cc.

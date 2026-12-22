@@ -1,6 +1,6 @@
 {
  "stage": 3,
- "measured_at_commit": "776e4105fd4039a1c86fa2d8d672f21daedf85bc",
+ "measured_at_commit": "a99e1cc666fe06d1c14afdcdd574fa6951129392",
  "score": "100 * (start_loss - loss) / start_loss against builder-core's Stage 3 starting policy; a quarter with a broken rule counts 0",
  "harness_files_read": [
   "world_3.py",
@@ -68,7 +68,7 @@
   "myopic": {
    "mean_score": 76.39,
    "worst_score": 59.55,
-   "mean_loss": 176068992,
+   "mean_loss": 176040319,
    "violations": 0,
    "by_profile": {
     "standard/default": {
@@ -77,7 +77,7 @@
      "violations": 0
     },
     "standard/largest": {
-     "mean_score": 72.77,
+     "mean_score": 72.79,
      "worst_score": 59.88,
      "violations": 0
     },
@@ -97,7 +97,7 @@
      "violations": 0
     },
     "staggered/largest": {
-     "mean_score": 81.37,
+     "mean_score": 81.38,
      "worst_score": 71.84,
      "violations": 0
     }
@@ -106,7 +106,7 @@
   "bundle": {
    "mean_score": 77.14,
    "worst_score": 59.37,
-   "mean_loss": 170125089,
+   "mean_loss": 170125354,
    "violations": 0,
    "by_profile": {
     "standard/default": {
@@ -120,8 +120,8 @@
      "violations": 0
     },
     "shared/default": {
-     "mean_score": 77.77,
-     "worst_score": 70.11,
+     "mean_score": 77.78,
+     "worst_score": 70.27,
      "violations": 0
     },
     "shared/largest": {
@@ -149,7 +149,8 @@
   "exponent": "0.8, from a sweep of 0.3-1.4 on tuning seeds 100-104 (means 77.1-78.1)",
   "nodes": "300 search nodes per exposed package",
   "work": "60000 arc-consistency revisions per plan; the most any of 60 measured quarters used was 38652 (tuning seeds 100-102, held-out 5000-5006)",
-  "seconds": "0.55 from the start of the plan; a second guard only"
+  "seconds": "0.45 from the start of the plan; a second guard only. Past it, proposals not yet made search no further and sets are taken all at once",
+  "BATCH, MANY": "8 and 64 (policy.py): from 64 free slots on, several sets are taken per ranking, up to an eighth of the free slots. Chosen on the stress shapes mild and loose at 12, 100, 200 and 1000 slots; harness days have at most 36 slots, so held-out scores do not depend on it"
  },
  "screening_on_tuning_seeds": {
   "seeds_100_104_default_size": {
@@ -193,138 +194,444 @@
   "no_search_budget_at_all": {
    "fuzz_failures_of_20000": 0,
    "harness_violations": 0,
-   "mean": 26.49
-  },
-  "plans_identical_across_PYTHONHASHSEED": "1-4, clock guard off"
+   "mean": 23.87
+  }
  },
  "latency": {
-  "machine": "10-core macOS host shared with other agents; not measured in a 2 vCPU container (Docker not running here)",
+  "machine": "10-core macOS host shared with other agents",
   "harness_quarters_ms": {
    "default_wall_ms": {
     "plans": 1350,
-    "p50": 8.4,
-    "p99": 21.8,
-    "max": 30.6
+    "p50": 7.2,
+    "p99": 21.0,
+    "max": 28.3
    },
    "default_cpu_ms": {
     "plans": 1350,
-    "p50": 8.4,
-    "p99": 21.8,
-    "max": 30.6
+    "p50": 7.2,
+    "p99": 21.0,
+    "max": 28.3
    },
    "largest_wall_ms": {
     "plans": 2700,
-    "p50": 14.4,
-    "p99": 45.8,
-    "max": 76.6
+    "p50": 11.8,
+    "p99": 34.6,
+    "max": 45.5
    },
    "largest_cpu_ms": {
     "plans": 2700,
-    "p50": 14.3,
-    "p99": 45.8,
-    "max": 76.6
+    "p50": 11.8,
+    "p99": 34.6,
+    "max": 45.5
    }
   },
-  "plan_request_at_maximum_volume_ms": {
-   "how": "tests/populate.py against the service, 180 plans of 12 slots",
-   "bundle_planner": {
-    "p50": 255,
-    "p99": 378,
-    "max": 384
+  "plan_at_maximum_volume_ms": {
+   "how": "the 180 plans of tests/populate.py, 12 slots",
+   "through_the_service_on_the_host": {
+    "b48c567": {
+     "p50": 255,
+     "p99": 378,
+     "max": 384
+    },
+    "this_commit": {
+     "p50": 106,
+     "p99": 132,
+     "max": 132
+    },
+    "starting_policy_on_main": {
+     "p50": 60,
+     "p99": 105,
+     "max": 108
+    }
    },
-   "starting_policy_on_main": {
-    "p50": 60,
-    "p99": 105,
-    "max": 108
+   "planner_alone_in_a_container_of_2_cpus_3_GiB": {
+    "b48c567": {
+     "p50": 256,
+     "p99": 380,
+     "max": 386
+    },
+    "this_commit": {
+     "p50": 109,
+     "p99": 136,
+     "max": 138
+    }
+   },
+   "planner_alone_at_about_a_quarter_of_full_speed": {
+    "b48c567": {
+     "p50": 1020,
+     "p99": 1525,
+     "max": 1525
+    },
+    "this_commit": {
+     "p50": 433,
+     "p99": 540,
+     "max": 540
+    },
+    "how": "one CPU shared with three busy processes; b48c567 at this speed comes close to what the reviewer measured (p99 1325 ms)"
+   },
+   "slowest_request_of_populate_py_against_the_container_ms": {
+    "2_cpus": 168,
+    "quarter_speed": 571
    }
   },
-  "planner_on_synthetic_maximum_volume_ms": {
-   "mild_slots12": {
-    "median_ms": 237.4,
-    "max_ms": 242.8,
-    "upgrades": 3600,
-    "slots_taken": 12,
-    "violation": null
+  "synthetic_maximum_volume_ms": {
+   "host": {
+    "mild_slots12": {
+     "median_ms": 210.7,
+     "max_ms": 214.0,
+     "upgrades": 3600,
+     "slots_taken": 12,
+     "violation": null
+    },
+    "mild_slots18": {
+     "median_ms": 233.3,
+     "max_ms": 241.9,
+     "upgrades": 5146,
+     "slots_taken": 18,
+     "violation": null
+    },
+    "mild_slots1000": {
+     "median_ms": 240.4,
+     "max_ms": 242.4,
+     "upgrades": 7376,
+     "slots_taken": 1000,
+     "violation": null
+    },
+    "loose_slots12": {
+     "median_ms": 190.5,
+     "max_ms": 200.3,
+     "upgrades": 2621,
+     "slots_taken": 12,
+     "violation": null
+    },
+    "loose_slots18": {
+     "median_ms": 203.8,
+     "max_ms": 207.0,
+     "upgrades": 3280,
+     "slots_taken": 18,
+     "violation": null
+    },
+    "loose_slots1000": {
+     "median_ms": 217.9,
+     "max_ms": 222.1,
+     "upgrades": 5015,
+     "slots_taken": 1000,
+     "violation": null
+    },
+    "dense_slots12": {
+     "median_ms": 409.1,
+     "max_ms": 422.3,
+     "upgrades": 2213,
+     "slots_taken": 12,
+     "violation": null
+    },
+    "dense_slots18": {
+     "median_ms": 411.6,
+     "max_ms": 434.3,
+     "upgrades": 2262,
+     "slots_taken": 18,
+     "violation": null
+    },
+    "dense_slots1000": {
+     "median_ms": 471.7,
+     "max_ms": 485.4,
+     "upgrades": 5109,
+     "slots_taken": 1000,
+     "violation": null
+    },
+    "chain_slots12": {
+     "median_ms": 323.3,
+     "max_ms": 333.6,
+     "upgrades": 1940,
+     "slots_taken": 12,
+     "violation": null
+    },
+    "chain_slots18": {
+     "median_ms": 328.6,
+     "max_ms": 332.8,
+     "upgrades": 2033,
+     "slots_taken": 18,
+     "violation": null
+    },
+    "chain_slots1000": {
+     "median_ms": 435.7,
+     "max_ms": 437.5,
+     "upgrades": 4976,
+     "slots_taken": 1000,
+     "violation": null
+    },
+    "one_chain25x2_d1_slots12": {
+     "median_ms": 0.3,
+     "max_ms": 0.3,
+     "upgrades": 0,
+     "slots_taken": 0,
+     "violation": null
+    },
+    "one_chain25x2_d1_slots30": {
+     "median_ms": 0.3,
+     "max_ms": 0.3,
+     "upgrades": 25,
+     "slots_taken": 25,
+     "violation": null
+    },
+    "one_chain25x2_d1_slots1000": {
+     "median_ms": 0.2,
+     "max_ms": 0.3,
+     "upgrades": 25,
+     "slots_taken": 25,
+     "violation": null
+    },
+    "one_chain30x2_d1_slots12": {
+     "median_ms": 0.3,
+     "max_ms": 0.5,
+     "upgrades": 0,
+     "slots_taken": 0,
+     "violation": null
+    },
+    "one_chain30x2_d1_slots30": {
+     "median_ms": 0.3,
+     "max_ms": 0.3,
+     "upgrades": 30,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x2_d1_slots1000": {
+     "median_ms": 0.3,
+     "max_ms": 0.3,
+     "upgrades": 30,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x2_d300_slots12": {
+     "median_ms": 32.5,
+     "max_ms": 34.5,
+     "upgrades": 0,
+     "slots_taken": 0,
+     "violation": null
+    },
+    "one_chain30x2_d300_slots30": {
+     "median_ms": 29.0,
+     "max_ms": 29.8,
+     "upgrades": 9000,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x2_d300_slots1000": {
+     "median_ms": 32.6,
+     "max_ms": 33.4,
+     "upgrades": 9000,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x30_d1_slots12": {
+     "median_ms": 1.6,
+     "max_ms": 1.8,
+     "upgrades": 0,
+     "slots_taken": 0,
+     "violation": null
+    },
+    "one_chain30x30_d1_slots30": {
+     "median_ms": 1.0,
+     "max_ms": 1.1,
+     "upgrades": 30,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x30_d1_slots1000": {
+     "median_ms": 1.1,
+     "max_ms": 1.1,
+     "upgrades": 30,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x30_d300_slots12": {
+     "median_ms": 35.7,
+     "max_ms": 36.2,
+     "upgrades": 0,
+     "slots_taken": 0,
+     "violation": null
+    },
+    "one_chain30x30_d300_slots30": {
+     "median_ms": 31.0,
+     "max_ms": 31.1,
+     "upgrades": 9000,
+     "slots_taken": 30,
+     "violation": null
+    },
+    "one_chain30x30_d300_slots1000": {
+     "median_ms": 35.4,
+     "max_ms": 36.2,
+     "upgrades": 9000,
+     "slots_taken": 30,
+     "violation": null
+    }
    },
-   "mild_slots18": {
-    "median_ms": 262.0,
-    "max_ms": 266.5,
-    "upgrades": 5146,
-    "slots_taken": 18,
-    "violation": null
+   "container_2_cpus_3_GiB": {
+    "mild_slots12": {
+     "planner": {
+      "median_ms": 196,
+      "max_ms": 199
+     },
+     "starting_policy": {
+      "median_ms": 63,
+      "max_ms": 68
+     }
+    },
+    "mild_slots1000": {
+     "planner": {
+      "median_ms": 233,
+      "max_ms": 237
+     },
+     "starting_policy": {
+      "median_ms": 102,
+      "max_ms": 106
+     }
+    },
+    "loose_slots12": {
+     "planner": {
+      "median_ms": 173,
+      "max_ms": 190
+     },
+     "starting_policy": {
+      "median_ms": 289,
+      "max_ms": 300
+     }
+    },
+    "loose_slots1000": {
+     "planner": {
+      "median_ms": 200,
+      "max_ms": 201
+     },
+     "starting_policy": {
+      "median_ms": 395,
+      "max_ms": 410
+     }
+    },
+    "dense_slots12": {
+     "planner": {
+      "median_ms": 346,
+      "max_ms": 350
+     },
+     "starting_policy": {
+      "median_ms": 273,
+      "max_ms": 285
+     }
+    },
+    "dense_slots1000": {
+     "planner": {
+      "median_ms": 408,
+      "max_ms": 416
+     },
+     "starting_policy": {
+      "median_ms": 442,
+      "max_ms": 444
+     }
+    },
+    "chain_slots12": {
+     "planner": {
+      "median_ms": 265,
+      "max_ms": 271
+     },
+     "starting_policy": {
+      "median_ms": 230,
+      "max_ms": 266
+     }
+    },
+    "chain_slots1000": {
+     "planner": {
+      "median_ms": 386,
+      "max_ms": 389
+     },
+     "starting_policy": {
+      "median_ms": 462,
+      "max_ms": 466
+     }
+    }
    },
-   "mild_slots1000": {
-    "median_ms": 408.3,
-    "max_ms": 415.2,
-    "upgrades": 7340,
-    "slots_taken": 1000,
-    "violation": null
+   "container_quarter_speed": {
+    "mild_slots12": {
+     "planner": {
+      "median_ms": 697,
+      "max_ms": 709
+     },
+     "starting_policy": {
+      "median_ms": 252,
+      "max_ms": 264
+     }
+    },
+    "mild_slots1000": {
+     "planner": {
+      "median_ms": 601,
+      "max_ms": 616
+     },
+     "starting_policy": {
+      "median_ms": 408,
+      "max_ms": 430
+     }
+    },
+    "loose_slots12": {
+     "planner": {
+      "median_ms": 565,
+      "max_ms": 578
+     },
+     "starting_policy": {
+      "median_ms": 1200,
+      "max_ms": 1247
+     }
+    },
+    "loose_slots1000": {
+     "planner": {
+      "median_ms": 624,
+      "max_ms": 624
+     },
+     "starting_policy": {
+      "median_ms": 1634,
+      "max_ms": 1690
+     }
+    },
+    "dense_slots12": {
+     "planner": {
+      "median_ms": 1208,
+      "max_ms": 1216
+     },
+     "starting_policy": {
+      "median_ms": 1142,
+      "max_ms": 1154
+     }
+    },
+    "dense_slots1000": {
+     "planner": {
+      "median_ms": 1524,
+      "max_ms": 1537
+     },
+     "starting_policy": {
+      "median_ms": 1790,
+      "max_ms": 1824
+     }
+    },
+    "chain_slots12": {
+     "planner": {
+      "median_ms": 1091,
+      "max_ms": 1128
+     },
+     "starting_policy": {
+      "median_ms": 963,
+      "max_ms": 1024
+     }
+    },
+    "chain_slots1000": {
+     "planner": {
+      "median_ms": 1586,
+      "max_ms": 1620
+     },
+     "starting_policy": {
+      "median_ms": 1931,
+      "max_ms": 1956
+     }
+    }
    },
-   "loose_slots12": {
-    "median_ms": 253.5,
-    "max_ms": 266.2,
-    "upgrades": 2615,
-    "slots_taken": 12,
-    "violation": null
-   },
-   "loose_slots18": {
-    "median_ms": 262.1,
-    "max_ms": 278.3,
-    "upgrades": 3280,
-    "slots_taken": 18,
-    "violation": null
-   },
-   "loose_slots1000": {
-    "median_ms": 346.8,
-    "max_ms": 360.0,
-    "upgrades": 5091,
-    "slots_taken": 1000,
-    "violation": null
-   },
-   "dense_slots12": {
-    "median_ms": 855.2,
-    "max_ms": 878.2,
-    "upgrades": 2213,
-    "slots_taken": 12,
-    "violation": null
-   },
-   "dense_slots18": {
-    "median_ms": 844.0,
-    "max_ms": 868.3,
-    "upgrades": 2262,
-    "slots_taken": 18,
-    "violation": null
-   },
-   "dense_slots1000": {
-    "median_ms": 871.6,
-    "max_ms": 900.0,
-    "upgrades": 5237,
-    "slots_taken": 1000,
-    "violation": null
-   },
-   "chain_slots12": {
-    "median_ms": 551.1,
-    "max_ms": 570.1,
-    "upgrades": 1940,
-    "slots_taken": 12,
-    "violation": null
-   },
-   "chain_slots18": {
-    "median_ms": 557.0,
-    "max_ms": 571.2,
-    "upgrades": 2033,
-    "slots_taken": 18,
-    "violation": null
-   },
-   "chain_slots1000": {
-    "median_ms": 731.6,
-    "max_ms": 741.3,
-    "upgrades": 5726,
-    "slots_taken": 1000,
-    "violation": null
-   }
-  },
-  "synthetic_shapes_note": "dense and chain (every release requiring ten others within three versions, or a chain of thirty) are far tighter than the harness or tests/populate.py and take up to 0.9 s of the 1 s limit; the starting policy alone takes about 0.3-0.5 s on them"
+   "note": "mild and loose draw requirements as the harness and tests/populate.py do. dense (every release requires ten others within a few versions) and chain are far tighter: at a quarter speed both the planner and the starting policy alone take more than 1 s on them"
+  }
  },
  "http_quarters": [
   {
@@ -335,9 +642,9 @@
    "loss": 38291090,
    "same_loss_as_in_process": true,
    "calls": 9783,
-   "slowest_request_ms": 20.8,
-   "plan_request_ms_p50": 8.5,
-   "plan_request_ms_p99": 20.8
+   "slowest_request_ms": 14.0,
+   "plan_request_ms_p50": 7.8,
+   "plan_request_ms_p99": 11.6
   },
   {
    "seed": 5000,
@@ -347,9 +654,9 @@
    "loss": 44768113,
    "same_loss_as_in_process": true,
    "calls": 9878,
-   "slowest_request_ms": 21.4,
-   "plan_request_ms_p50": 7.4,
-   "plan_request_ms_p99": 21.4
+   "slowest_request_ms": 21.9,
+   "plan_request_ms_p50": 6.9,
+   "plan_request_ms_p99": 22.0
   },
   {
    "seed": 5000,
@@ -359,9 +666,9 @@
    "loss": 36439711,
    "same_loss_as_in_process": true,
    "calls": 9930,
-   "slowest_request_ms": 19.9,
-   "plan_request_ms_p50": 7.3,
-   "plan_request_ms_p99": 20.0
+   "slowest_request_ms": 19.2,
+   "plan_request_ms_p50": 7.1,
+   "plan_request_ms_p99": 19.2
   },
   {
    "seed": 5001,
@@ -371,9 +678,9 @@
    "loss": 262983287,
    "same_loss_as_in_process": true,
    "calls": 24556,
-   "slowest_request_ms": 51.6,
-   "plan_request_ms_p50": 15.4,
-   "plan_request_ms_p99": 47.5
+   "slowest_request_ms": 81.9,
+   "plan_request_ms_p50": 13.4,
+   "plan_request_ms_p99": 20.8
   },
   {
    "seed": 5001,
@@ -383,9 +690,9 @@
    "loss": 232134042,
    "same_loss_as_in_process": true,
    "calls": 24598,
-   "slowest_request_ms": 50.2,
-   "plan_request_ms_p50": 11.9,
-   "plan_request_ms_p99": 50.1
+   "slowest_request_ms": 38.3,
+   "plan_request_ms_p50": 10.8,
+   "plan_request_ms_p99": 25.4
   },
   {
    "seed": 5001,
@@ -395,9 +702,9 @@
    "loss": 223123235,
    "same_loss_as_in_process": true,
    "calls": 24605,
-   "slowest_request_ms": 50.4,
-   "plan_request_ms_p50": 13.9,
-   "plan_request_ms_p99": 43.3
+   "slowest_request_ms": 41.3,
+   "plan_request_ms_p50": 12.1,
+   "plan_request_ms_p99": 20.0
   }
  ],
  "read_load_while_planning": {
@@ -406,10 +713,10 @@
     "requests": 400,
     "concurrency": 50,
     "latency_ms": {
-     "p50": 7.25,
-     "p95": 41.47,
-     "p99": 45.99,
-     "max": 48.36
+     "p50": 7.22,
+     "p95": 43.46,
+     "p99": 48.16,
+     "max": 52.16
     },
     "error_count": 0,
     "exit": 0
@@ -418,10 +725,10 @@
     "requests": 400,
     "concurrency": 50,
     "latency_ms": {
-     "p50": 41.4,
-     "p95": 106.95,
-     "p99": 116.78,
-     "max": 117.5
+     "p50": 40.3,
+     "p95": 79.23,
+     "p99": 79.31,
+     "max": 82.17
     },
     "error_count": 0,
     "exit": 0
@@ -431,6 +738,15 @@
   "plan_statuses": [
    201
   ],
-  "plan_max_ms": 138.5
+  "plan_max_ms": 79.1
+ },
+ "latency_fix_after_review": {
+  "causes": [
+   "best_slots listed every subset of a slot set, exponential in its size",
+   "requirement tables, searches that could not fit and the final walk did more work than needed",
+   "garbage collections over the whole fleet ran during a plan"
+  ],
+  "single_ecosystem_chain": "one_chain* in stress volume: 25 and 30 packages, at most 2.2 ms for one deployment and 56 ms for 300 in the 2-CPU container",
+  "plans_unchanged": "the tables, subset and propagation changes gave identical plans on the captured maximum-volume snapshots"
  }
 }
