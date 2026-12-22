@@ -1,7 +1,7 @@
 """Rules 3 and 4 and latency of the planner on snapshots the harness does not make.
 
-    python stage-3/bench/stress.py fuzz [CASES]     # small fleets against brute force
-    python stage-3/bench/stress.py volume           # spec §2 data volume
+    python stage-4/bench/stress.py fuzz [CASES]     # small fleets against brute force
+    python stage-4/bench/stress.py volume           # spec §2 data volume
 
 `volume` also times one ecosystem's chain of 25 and 30 packages that must all move together.
 It draws: 300 deployments x 30 packages, 100 packages over the four ecosystems, 3,000

@@ -1,11 +1,12 @@
-"""Plays a quarter of the Stage 3 harness against a planner, without HTTP.
+"""Plays a quarter of the Stage 4 harness against a planner, without HTTP.
 
-`world_3.World` keeps the truth, asks for one plan a day and checks it against rules 3 and 4
-(requirements, shared slots, yanks, freezes, the exhaustive closing-set search) with its own
-code; only the transport and the read-backs are replaced. The planner is called as
+`world_4.World` keeps the truth, asks for one plan a day and checks it against rules 3 and 4
+with its own code; only the transport and the read-backs are replaced. It reports some changes
+late, accepts some risk and leaves some upgrades undone. The planner is called as
 `planner(snapshot, day, slots)` with the service's own `FleetSnapshot`, holding the latest
-settings and scan of each deployment (no history). Set EXPOSURE_HARNESS to the harness's test
-folder.
+settings and scan of each deployment (no history), what has been told of each advisory, the
+exposures open and not accepted, and the plans made so far. Set EXPOSURE_HARNESS to the
+harness's test folder.
 """
 from __future__ import annotations
 
@@ -21,12 +22,13 @@ sys.path.insert(0, str(HARNESS))
 sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import world_3  # noqa: E402
+import world_4  # noqa: E402
 
 from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Freeze,  # noqa: E402
-                        PackageId, Range, Release, Requirement, Scan, Settings)
+                        PackageId, Plan, Range, Release, Requirement, Scan, Settings)
 from app.versions import parse_version  # noqa: E402
 
-PROFILES = world_3.PROFILES
+PROFILES = world_4.PROFILES
 
 
 class _NoService:
@@ -38,13 +40,14 @@ def _key(name: str) -> PackageId:
     return PackageId(*name.split("/"))
 
 
-class BenchWorld(world_3.World):
+class BenchWorld(world_4.World):
     def __init__(self, quarter: dict, planner):
         self._parsed: dict[tuple, object] = {}
         self._records: dict[tuple, Release] = {}
         super().__init__(quarter, _NoService())
         self.planner = planner
         self.plan_seconds: list[float] = []
+        self.plans: dict[int, Plan] = {}
 
     def version(self, ecosystem: str, text: str | None):
         if text is None:
@@ -77,6 +80,8 @@ class BenchWorld(world_3.World):
             installable[key] = [v for v in releases[key] if v not in gone]
         advisories, by_package = {}, {}
         for advisory_id, row in self.advisories.items():
+            if advisory_id in self.gone:        # withdrawn: it exposes nothing
+                continue
             key = _key(self.key_of(row))
             ranges = tuple(Range(self.version(key.ecosystem, r["introduced"]),
                                  self.version(key.ecosystem, r["fixed"])) for r in row["ranges"])
@@ -89,9 +94,13 @@ class BenchWorld(world_3.World):
             packages = {_key(name): self.version(name.split("/")[0], v)
                         for name, v in (self.reported[deployment_id] or {}).items()}
             exposures = {
-                a: Exposure(deployment_id, a, e["opened_day"],
-                            world_3.fix_by(e["opened_day"], self.advisories[a]["severity"]))
-                for a, e in self.open[deployment_id].items()}
+                e["advisory_id"]: Exposure(
+                    deployment_id, e["advisory_id"], e["opened_day"],
+                    world_3.fix_by(e["opened_day"],
+                                   self.advisories[e["advisory_id"]]["severity"]))
+                for e in self.history(deployment_id)
+                if e["closed"] is None and
+                self.until(deployment_id, e["advisory_id"], self.accepted) is None}
             freezes = [Freeze(deployment_id, first, last)
                        for first, last in self.frozen.get(deployment_id, ())]
             scanned = self.scanned[deployment_id]
@@ -102,9 +111,10 @@ class BenchWorld(world_3.World):
         records = {(key, v): self.record(key, v) for key, found in releases.items()
                    for v in found}
         return FleetSnapshot(self.accepted, deployments, advisories, by_package, releases,
-                             installable, records, {})
+                             installable, records, dict(self.plans))
 
     def send(self, path: str, token: str, body: dict, *expected: int) -> dict:
+        self.sequence += 1                      # orders the moments of one day
         self.accepted = max(self.accepted, body["day"])
         if path != "/plans":
             return {}
@@ -112,6 +122,7 @@ class BenchWorld(world_3.World):
         started = time.perf_counter()
         chosen = self.planner(snapshot, body["day"], body["slots"])
         self.plan_seconds.append(time.perf_counter() - started)
+        self.plans[body["day"]] = Plan(body["day"], body["slots"], tuple(chosen))
         upgrades = [{"deployment_id": u.deployment_id, "ecosystem": u.package.ecosystem,
                      "package": u.package.name, "version": u.version.text} for u in chosen]
         return {"plan": {**body, "upgrades": upgrades}}
@@ -119,14 +130,11 @@ class BenchWorld(world_3.World):
     def compare(self) -> None:
         pass
 
-    def step(self) -> bool:
-        """world_1's day without world_3's record of past reads, which nothing here uses."""
-        return world_3.world_2.World.step(self)
-
 
 def quarter_of(seed: int, profile: str, size: str) -> dict:
-    sizes = world_3.largest(profile) if size == "largest" else {}
-    return world_3.make_quarter(seed, profile=profile, **sizes)
+    sizes = world_4.largest("shared" if profile == "interrupted" else profile) \
+        if size == "largest" else {}
+    return world_4.make_quarter(seed, profile=profile, **sizes)
 
 
 def play(seed: int, profile: str, size: str, planner) -> dict:

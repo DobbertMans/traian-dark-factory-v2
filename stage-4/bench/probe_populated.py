@@ -1,6 +1,6 @@
 """Read latency under load on a populated largest quarter, while plans are being made.
 
-    python stage-3/bench/probe_populated.py
+    python stage-4/bench/probe_populated.py
 
 Plays 120 days of a largest-size quarter into the service, runs
 `mandates/tools/crash_parallel_probe.py` on its reads, and meanwhile keeps asking for plans.

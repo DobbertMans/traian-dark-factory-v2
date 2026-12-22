@@ -1,7 +1,7 @@
-"""Parallel planner benchmark over every profile in world_3.PROFILES.
+"""Parallel planner benchmark over every profile in world_4.PROFILES.
 
-    python stage-3/bench/bench.py screen [NAME...]    # tuning seeds, default size
-    python stage-3/bench/bench.py held [NAME...]      # held-out seeds, both sizes
+    python stage-4/bench/bench.py screen [NAME...]    # tuning seeds, default size
+    python stage-4/bench/bench.py held [NAME...]      # held-out seeds, both sizes
 
 Score is the harness's: 100 * (start_loss - loss) / start_loss against the starting policy.
 """

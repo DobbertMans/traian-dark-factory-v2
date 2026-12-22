@@ -1,6 +1,6 @@
 """Play whole quarters against the real service over HTTP with the harness's simulator and audit.
 
-    python stage-3/bench/http_check.py 5000:standard:default 5000:shared:largest
+    python stage-4/bench/http_check.py 5000:standard:default 5000:shared:largest
 
 Starts one service process per quarter on a free port, with an empty data directory. The
 audit includes world_3's reads of the past.

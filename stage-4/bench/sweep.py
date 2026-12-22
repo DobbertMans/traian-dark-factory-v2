@@ -1,6 +1,6 @@
 """One-factor sweeps of the planner on tuning seeds, default size, every profile.
 
-    python stage-3/bench/sweep.py '{"exponent": 1.0}' '{"gap_percent": 20}' ...
+    python stage-4/bench/sweep.py '{"exponent": 1.0}' '{"gap_percent": 20}' ...
 
 Each argument overrides fields of `valuation.Params`; "{}" is what the service runs.
 """
