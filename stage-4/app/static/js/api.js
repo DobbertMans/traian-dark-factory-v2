@@ -17,6 +17,9 @@ const ADVICE = {
   validation_failed: "The service rejected the input. Check the values and try again.",
   unknown_release: "That version has not been released. Check the ecosystem, package and version.",
   already_released: "That package and version are already released.",
+  withdrawn: "That advisory has been withdrawn and takes no further changes.",
+  already_exploited: "That advisory is already flagged as exploited.",
+  before_publication: "“Since” cannot be earlier than the day the advisory was published.",
   already_yanked: "That release is already yanked, so no plan will upgrade to it.",
 };
 
@@ -103,6 +106,11 @@ export function createApi(token) {
     advisory: (id) => request(`/advisories/${encodeURIComponent(id)}`).then((r) => r.advisory),
     freeze: (body, key) =>
       request("/freezes", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.freeze),
+    revise: (id, kind, body, key) => {
+      const path = { amend: "amendments", withdraw: "withdrawal", exploited: "exploited" }[kind];
+      return request(`/advisories/${encodeURIComponent(id)}/${path}`, { method: "POST", body, headers: { "Idempotency-Key": key } })
+        .then((r) => r.advisory);
+    },
     publish: (body, key) =>
       request("/releases", { method: "POST", body, headers: { "Idempotency-Key": key } }).then((r) => r.release),
     yank: (body, key) =>
