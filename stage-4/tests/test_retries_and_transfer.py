@@ -138,7 +138,7 @@ def test_import_of_a_stage_1_export(api):
     assert api.exposures("x") == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
          "version": "1.0.0", "via": ["libz"], "opened_day": 2, "fix_by": 32, "exploited": True,
-         "overdue": False}]
+         "overdue": False, "accepted_until": None}]
     assert api.summary() == {"day": 3, "open_exposures": 1, "overdue": 0, "exploited_open": 1, "risk": 3750}
     assert api.get("ops", "/advisories/A1").json()["advisory"]["ecosystem"] == "plain"
     assert api.get("x", "/deployments/d1").json()["deployment"]["packages"] == [
@@ -180,9 +180,9 @@ def test_import_of_a_stage_2_export(api):
     both = {"deployment_id": "d1", "package": "libz", "via": ["libz"], "opened_day": 2}
     assert api.exposures("x") == [
         {**both, "advisory_id": "A1", "ecosystem": "heron", "version": "1", "fix_by": 32,
-         "exploited": True, "overdue": False},
+         "exploited": True, "overdue": False, "accepted_until": None},
         {**both, "advisory_id": "A2", "ecosystem": "plain", "version": "1.0.0", "fix_by": 9,
-         "exploited": False, "overdue": True}]
+         "exploited": False, "overdue": True, "accepted_until": None}]
     # 5 * 75 * 10 for the exploited one and 5 * 95 * 5 for the overdue one.
     assert api.summary() == {"day": 10, "open_exposures": 2, "overdue": 1, "exploited_open": 1, "risk": 6125}
     assert api.deployment("d1")["last_scan_day"] == 1
@@ -212,6 +212,75 @@ def test_stage_2_responses_are_repeated_exactly(api):
         assert (again.status_code, again.text) == (first["status"], first["body"])
 
 
+STAGE_3 = json.loads(Path(__file__).with_name("stage_3_export.json").read_bytes())  # day 15 is its last
+
+
+def assert_same_past(api):
+    for day, answers in enumerate(STAGE_3["past"]):
+        for path, answer in answers.items():
+            shown = api.get("ops", path, as_of=day).json()
+            for exposure in shown.get("exposures", ()):
+                assert exposure.pop("accepted_until") is None
+            assert shown == answer, (path, day)
+
+
+def test_import_of_a_stage_3_export(api, data_dir):
+    assert api.http.post("/_test/import", json=STAGE_3["export"]).status_code == 204
+    assert_same_past(api)
+    advisory = api.get("ops", "/advisories/A1").json()["advisory"]
+    assert (advisory["amended_day"], advisory["withdrawn_day"], advisory["exploited_day"]) == (None, None, 10)
+    export = api.http.get("/_test/export").json()
+    with TestClient(create_app(data_dir)) as http:
+        assert_same_past(Api(http))
+        assert http.get("/_test/export").json() == export
+    # The quarter goes on, and what came before the export stays as it was.
+    assert api.post("feed", "/advisories/A1/amendments", {"day": 16, "severity": 95}).status_code == 200
+    accepted = {"deployment_id": "d1", "advisory_id": "A2", "until": 20, "day": 16}
+    assert api.post("ops", "/acceptances", accepted).status_code == 201
+    assert api.post("feed", "/advisories/A2/withdrawal", {"day": 17}).status_code == 200
+    assert_same_past(api)
+    assert [(e["advisory_id"], e["fix_by"], e["accepted_until"]) for e in api.exposures("x", as_of=16)] == [
+        ("A1", 9, None), ("A2", 11, 20)]
+
+
+def test_what_was_known_before_a_stage_3_export_is_closed(api, data_dir):
+    api.http.post("/_test/import", json=STAGE_3["export"])
+    api.release("other", "1.0.0", day=20)
+
+    def check(client):
+        scan = {"day": 14, "packages": []}
+        assert_error(client.post("scanner", "/deployments/d1/scans", scan), 409, "stale_time")
+        for path in ("/exposures", "/summary"):
+            assert_error(client.get("ops", path, as_of=10, known=14), 422, "validation_failed")
+            assert client.get("ops", path, as_of=10, known=15).status_code == 200
+
+    check(api)
+    api.scan("d1", day=15)
+    assert (len(api.exposures("x", as_of=15, known=15)), api.exposures("x", as_of=15)) == (2, [])
+    export = api.http.get("/_test/export").content
+    with TestClient(create_app(data_dir)) as http:
+        check(Api(http))
+    assert api.http.post("/_test/import", content=export).status_code == 204
+    check(api)
+    api.reset()
+    api.release("other", "1.0.0", day=20)
+    assert api.get("ops", "/summary", as_of=1, known=2).status_code == 200
+
+
+def test_stage_3_responses_are_repeated_exactly(api):
+    api.http.post("/_test/import", json=STAGE_3["export"])
+    rows = [json.loads(text) for kind, _, text in STAGE_3["export"]["rows"] if kind == "response"]
+    first = {row["key"]: row for row in rows}
+    flag = api.post("feed", "/advisories/A1/exploited", {"day": 10}, key="flag")
+    assert (flag.status_code, flag.text) == (200, first["flag"]["body"])
+    plan = api.post("ops", "/plans", {"day": 7, "slots": 1}, key="plan")
+    assert (plan.status_code, plan.text) == (201, first["plan"]["body"])
+    release = {"ecosystem": "heron", "package": "libz", "version": "9.0", "day": 1}
+    assert_error(api.post("feed", "/releases", release, key="stale"), 409, "stale_time")
+    release["day"] = 20
+    assert_error(api.post("feed", "/releases", release, key="stale"), 409, "idempotency_key_reuse")
+
+
 @pytest.mark.parametrize("document,first_day", [(STAGE_1_EXPORT, 3), (STAGE_2_EXPORT, 10)])
 def test_the_past_starts_at_the_import_of_an_earlier_stage(api, data_dir, document, first_day):
     api.http.post("/_test/import", content=document)
@@ -224,6 +293,8 @@ def test_the_past_starts_at_the_import_of_an_earlier_stage(api, data_dir, docume
             assert client.get("ops", path, as_of=first_day).json() == expected
             assert_error(client.get("ops", path, as_of=first_day - 1), 422, "validation_failed")
             assert_error(client.get("ops", path, as_of=first_day + 3), 422, "validation_failed")
+        assert_error(client.post("scanner", "/deployments/d1/scans", {"day": first_day - 1, "packages": []}),
+                     409, "stale_time")
 
     check(api)
     export = api.http.get("/_test/export").content

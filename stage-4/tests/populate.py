@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 TEAMS, DEPLOYMENTS, PACKAGES, RELEASES_EACH, ADVISORIES = 20, 300, 100, 30, 600
 ECOSYSTEMS = ("plain", "wren", "heron", "crane")
 PACKAGES_PER_DEPLOYMENT, DAYS, SCANS_PER_DAY, SLOTS = 30, 180, 60, 12
+LATE_SCANS_PER_DAY, LATEST = 10, 14
 MAX_REQUIREMENTS, CHANGED_PER_SCAN = 10, 4
 
 
@@ -33,7 +34,8 @@ class Client:
         self._connection.request(method, path, None if body is None else json.dumps(body), headers)
         response = self._connection.getresponse()
         answer = response.read()
-        kind = f"{method} /{path.split('/')[1]}/{path.split('/')[-1]}"
+        route = urlsplit(path).path.split("/")
+        kind = f"{method} /{route[1]}/{route[-1]}"
         self.slowest[kind] = max(self.slowest[kind], time.monotonic() - started)
         if response.status >= 300:
             sys.exit(f"{method} {path}: {response.status} {answer[:300]!r}")
@@ -112,6 +114,28 @@ def publish_advisory(client: Client, rng: random.Random, number: int, day: int) 
     client.call("POST", "/advisories", "feed", body)
 
 
+def revise_advisory(client: Client, rng: random.Random, number: int, day: int) -> None:
+    """New ranges or a new severity for an advisory of the last weeks; a few are withdrawn."""
+    path = f"/advisories/A{max(number - rng.randrange(1, 60), 0) // 10 * 10 + 5}"
+    if number % 50 == 25:
+        client.call("POST", f"/advisories/A{number - 24}/withdrawal", "feed", {"day": day})
+    elif number > 60:
+        fixed = version(rng.randrange(5, RELEASES_EACH))
+        ranges = [{"introduced": None, "fixed": fixed}]
+        change = rng.choice(({"severity": rng.randint(0, 100)}, {"ranges": ranges}))
+        client.call("POST", f"{path}/amendments", "feed", {**change, "day": day})
+
+
+def accept_risks(client: Client, rng: random.Random, day: int) -> None:
+    """Of two deployments, one open exposure each."""
+    for deployment in rng.sample(range(DEPLOYMENTS), 2):
+        listing = client.call("GET", f"/exposures?limit=1&deployment_id=d{deployment}", "ops")
+        for exposure in json.loads(listing)["exposures"]:
+            named = {key: exposure[key] for key in ("deployment_id", "advisory_id")}
+            accepted = {**named, "until": day + rng.randint(0, 60), "day": day}
+            client.call("POST", "/acceptances", "ops", accepted)
+
+
 def main() -> None:
     client, rng = Client(sys.argv[1]), random.Random(1)
     client.call("POST", "/_test/reset", "", reset_body(rng))
@@ -129,9 +153,17 @@ def main() -> None:
             client.call("POST", "/plans", "ops", {"day": day, "slots": SLOTS})
             for deployment in rng.sample(range(DEPLOYMENTS), SCANS_PER_DAY):
                 scan(client, rng, fleet, deployment, day)
+            for deployment in rng.sample(range(DEPLOYMENTS), LATE_SCANS_PER_DAY):
+                scan(client, rng, fleet, deployment, max(0, day - rng.randint(1, LATEST)))
+            accept_risks(client, rng, day)
         publish_advisory(client, rng, number, day)
+        if number % 5 == 0:
+            revise_advisory(client, rng, number, day)
         if number % 10 == 0:
-            client.call("POST", f"/advisories/A{number}/exploited", "feed", {"day": day})
+            if number >= 30:  # exploited since its publication about nine days ago
+                since = (number - 30) * DAYS // ADVISORIES
+                flag = {"day": day, "since": since}
+                client.call("POST", f"/advisories/A{number - 30}/exploited", "feed", flag)
             yank = {**package(number % PACKAGES), "version": version(20 + number // PACKAGES), "day": day}
             client.call("POST", "/yanks", "feed", yank)
             freeze = {"deployment_id": f"d{number % DEPLOYMENTS}", "from": day, "until": day + 7, "day": day}
