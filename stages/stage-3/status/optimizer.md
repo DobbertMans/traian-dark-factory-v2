@@ -10,11 +10,10 @@
   quarter of this host's speed, as the starting policy alone does.
 
 ## In progress
-- Nothing. Merged into `main` at 289d256; the reviewer accepted the integrated build. The lead
-  closes the stage next.
+- Handed off again to reviewer and lead. No module commits while under review.
 
 ## Next
-- If a late backend change lands before the stage closes,
+- Fix any rejection in a new commit. If a late backend change lands before the stage closes,
   re-run the benchmark once and refresh `results.json`.
 - No Stage 4 material until the lead opens it.
 
