@@ -22,6 +22,7 @@ from app.domain import (
     Upgrade,
     exposure_weight,
 )
+from app.versions import Version
 
 Needs = Mapping[PackageId, int]  # the versions that satisfy it, by required package
 Moves = dict[PackageId, int]  # the version number each package moves to
@@ -30,8 +31,23 @@ Moves = dict[PackageId, int]  # the version number each package moves to
 def starting_plan(snapshot: FleetSnapshot, day: int, slots: int) -> list[Upgrade]:
     """Walk the exposures, heaviest first, adding the oldest fix the rules allow. Once no single
     upgrade closes any, add the smallest set for the first exposure one closes, and go on."""
+    return walk(snapshot, day, slots, {})
+
+
+def walk(
+    snapshot: FleetSnapshot,
+    day: int,
+    slots: int,
+    chosen: Mapping[str, Mapping[PackageId, Version]],
+) -> list[Upgrade]:
+    """The upgrades of ``chosen`` ({deployment: {package: version}}, which the rules allow within
+    ``slots``) and everything the starting policy adds to them, so that the result holds rule 4."""
     catalogue, budget = _Catalogue(snapshot), _Budget(slots)
     exposed = _ranked_exposures(snapshot, catalogue, day)
+    targets = {exposure.target.deployment_id: exposure.target for exposure in exposed}
+    for deployment_id, moves in chosen.items():
+        numbers = {p: catalogue.number(p, version.key) for p, version in moves.items()}
+        targets[deployment_id].add(numbers, budget)
     ranks: dict[_Target, list[int]] = {}
     for rank, exposure in enumerate(exposed):
         ranks.setdefault(exposure.target, []).append(rank)
@@ -62,19 +78,28 @@ class _Exposed(NamedTuple):
 
 
 def _ranked_exposures(snapshot: FleetSnapshot, catalogue: _Catalogue, day: int) -> list[_Exposed]:
-    """The exposures some version closes, heaviest first."""
-    ranked = []
+    """The exposures some version closes, heaviest first. Of those on one deployment's package
+    that the same versions close, only the heaviest: the walk treats the others like it."""
+    ranked: list[tuple[tuple[int, str, str], _Exposed]] = []
     for deployment in snapshot.deployments.values():
         if not deployment.exposures or not deployment.can_upgrade_on(day):
             continue
         target = _Target(deployment, catalogue)
+        heaviest: dict[tuple[PackageId, int], tuple[int, str]] = {}
         for exposure in deployment.exposures.values():
             advisory = snapshot.advisories[exposure.advisory_id]
-            weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
             closing = target.newer(advisory.package) & ~catalogue.affected(advisory)
-            if closing:
-                rank = (-weight, deployment.deployment_id, advisory.advisory_id)
-                ranked.append((rank, _Exposed(target, advisory.package, closing)))
+            if not closing:
+                continue
+            weight = exposure_weight(deployment.criticality, advisory, exposure.fix_by, day)
+            rank = (-weight, advisory.advisory_id)
+            found = heaviest.get((advisory.package, closing))
+            if found is None or rank < found:
+                heaviest[advisory.package, closing] = rank
+        ranked += [
+            ((weight, deployment.deployment_id, advisory_id), _Exposed(target, package, closing))
+            for (package, closing), (weight, advisory_id) in heaviest.items()
+        ]
     ranked.sort(key=lambda entry: entry[0])
     return [exposed for _, exposed in ranked]
 

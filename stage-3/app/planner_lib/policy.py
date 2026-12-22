@@ -1,247 +1,189 @@
-"""Candidate upgrades, what each is worth, and which to take with the day's slots.
+"""Which upgrades to take with the day's slots.
 
-A plan is built in three steps, which hold rules 3 and 4 of §1 (slots counted as stage 2's
-"Plans" says) whatever the valuation:
-  1. each package run by a deployment a plan may upgrade today gets one target release: newer,
-     not yanked;
-  2. slots go to what is worth most: one upgrade of a `plain` package, or one (package,
-     version) of another ecosystem with every upgrade to it together;
-  3. if slots are left, every pair that can still close an exposure is added until none is
-     left or the slots are used up.
+A deployment's upgrades must leave requirements holding, so what is chosen is not one upgrade
+but a set of upgrades of one deployment that is valid together. Slots are shared across
+deployments, so slots are taken a set at a time, the set worth most per slot first.
+  1. for each exposed package of each deployment a plan may upgrade today, propose the upgrades
+     that close it: the release leaving least open, and whatever that forces to move with it;
+  2. take slots by what all proposals they pay for are worth together;
+  3. if slots are left, `starting.walk` adds what still closes an exposure, which gives rule 4
+     by the same exact search the starting policy uses.
 
-An upgrade's value is the weight (§11) it is expected to take off over the next `horizon`
-days, less what its target version would still leave open. All arithmetic is in integers.
-There is no search and no clock: every loop is bounded by the snapshot (§2), so a plan does
-not depend on the speed of the machine.
+A release's worth is the weight (§11) it is expected to take off over the next `horizon` days,
+less what it would still leave open. Every loop is bounded by the snapshot (§2) and by counts
+in `Params`; the clock only guards a machine far slower than the counts assume.
 """
 from __future__ import annotations
 
-import math
-from bisect import bisect_left
-from dataclasses import dataclass
+import time
 
-from app.domain import (EXPLOITED_FACTOR as EXPLOITED, OVERDUE_FACTOR as OVERDUE,
-                        UNSHARED_ECOSYSTEM, Advisory, FleetSnapshot, Upgrade)
+from app.domain import FleetSnapshot, Upgrade
 
-from .model import Package, covers, fix_days, packages_of
+from .model import bits
+from .site import Site
+from .starting import walk
+from .valuation import FAR, Catalog, Params
 
-ONE = 1_000_000          # fixed-point unit of a probability
-PRIOR = 20               # advisories' worth of belief that a package draws them as it is used
-FAR = 14                 # days: a next chance this far off or further counts the same
+BATCH = 32      # with this many times more slots left than a set needs, don't re-rank yet
 
 
-@dataclass(frozen=True)
-class Params:
-    """Constants tuned on the Stage 2 harness: see stage-2/bench/results.json."""
-    horizon: int = 7            # days of future weight a valuation sums over
-    gap_percent: int = 35       # priority grows as (days to the next chance) ** (this / 100)
-    tau: int = 10               # mean days from publication to first exploitation
-    exploit_percent: int = 30   # how far unflagged exploit likelihood is believed
-    leftover: int = 2           # discount for what the target version would still leave open
-    spread: int = 2             # less priority for packages that keep drawing advisories
-
-
-class Option:
-    """One deployment moving one package to release `target`, with what that is worth.
-    `closes`: it closes an exposure. `harmless`: it opens or keeps none."""
-
-    __slots__ = ("deployment", "package", "target", "value", "priority", "closes", "harmless")
-
-    def __init__(self, deployment, package, target, value, priority, closes, harmless):
-        self.deployment, self.package, self.target = deployment, package, target
-        self.value, self.priority = value, priority
-        self.closes, self.harmless = closes, harmless
-
-
-class Forecast:
-    """Expected weight of one unit of severity over the next `horizon` days."""
-
-    def __init__(self, day: int, params: Params):
-        self.day, self.p = day, params
-        self.rise = [round(1000 * (1 - math.exp(-k / params.tau))) for k in range(params.horizon)]
-        self._curves: dict[str, list[int]] = {}
-
-    def curve(self, advisory: Advisory) -> list[int]:
-        """Prefix sums, in billionths, of the expected exploit factor over the horizon."""
-        found = self._curves.get(advisory.advisory_id)
-        if found is None:
-            flagged = advisory.exploited_day
-            known = flagged is not None and flagged <= self.day
-            q = 0                                   # per mille: will yet be exploited
-            if not known:
-                p = advisory.likelihood * self.p.exploit_percent // 100
-                age = max(0, self.day - advisory.published_day)
-                s = round(ONE * math.exp(-age / self.p.tau))
-                q = 1000 * p * s // ((1000 - p) * ONE + p * s) if p < 1000 else 1000
-            found, total = [0], 0
-            for k in range(self.p.horizon):
-                total += (EXPLOITED * ONE if known
-                          else ONE + (EXPLOITED - 1) * q * self.rise[k])
-                found.append(total)
-            self._curves[advisory.advisory_id] = found
-        return found
-
-    def factor(self, advisory: Advisory, fix_by: int) -> int:
-        curve = self.curve(advisory)
-        h = self.p.horizon
-        first_late = min(h, max(0, fix_by + 1 - self.day))
-        return curve[h] + (OVERDUE - 1) * (curve[h] - curve[first_late])
-
-
-def is_shared(package: tuple) -> bool:
-    return package.ecosystem != UNSHARED_ECOSYSTEM
-
-
-def options(snapshot: FleetSnapshot, day: int, params: Params) -> dict[tuple, Option]:
-    """(deployment id, package) -> Option, for every pair a plan for `day` may upgrade."""
-    packages = packages_of(snapshot)
-    forecast = Forecast(day, params)
-
-    # What a version costs a deployment that has no exposure to the advisory yet.
-    general = {a.advisory_id: a.severity * forecast.factor(a, day + fix_days(a.severity))
-               for a in snapshot.advisories.values()}
-
-    runners: dict[tuple, int] = {}
-    open_today: dict[tuple, list] = {}
-    waits: dict[str, int] = {}
-    steps = [round(1000 * k ** (params.gap_percent / 100)) for k in range(FAR + 1)]
-    for deployment_id in sorted(snapshot.deployments):
-        deployment = snapshot.deployments[deployment_id]
-        today = deployment.can_upgrade_on(day)
-        if today:
-            waits[deployment_id] = steps[next(
+def sites_of(catalog: Catalog) -> dict[str, Site]:
+    """The deployments a plan may upgrade today to close something."""
+    sites, day = {}, catalog.day
+    for deployment_id in sorted(catalog.snapshot.deployments):
+        deployment = catalog.snapshot.deployments[deployment_id]
+        if deployment.exposures and deployment.can_upgrade_on(day):
+            wait = catalog.steps[next(
                 (k for k in range(1, FAR) if deployment.can_upgrade_on(day + k)), FAR)]
-        for key in deployment.packages:
-            runners[key] = runners.get(key, 0) + 1
-            if today:
-                open_today.setdefault(key, []).append(deployment)
-    total_runners = sum(runners.values()) or 1
-    scale = (len(snapshot.advisories) + PRIOR) * total_runners
-
-    found: dict[tuple, Option] = {}
-    for key in sorted(open_today):
-        package = packages.get(key)
-        if package is not None:
-            share = len(package.advisories) * total_runners + PRIOR * runners[key]
-            damp = max(scale // 10, scale - params.spread * share)
-            _package_options(package, open_today[key], day, params, forecast, general,
-                             waits, damp, scale, found)
-    return found
+            site = Site(catalog, deployment, wait)
+            if site.choices:
+                sites[deployment_id] = site
+    return sites
 
 
-def _package_options(package: Package, deployments: list, day: int, params: Params,
-                     forecast: Forecast, general: dict, waits: dict, damp: int, scale: int,
-                     found: dict) -> None:
-    n = len(package.versions)
-    diff = [0] * (n + 1)
-    for advisory, spans in package.advisories:
-        for lo, hi in spans:
-            diff[lo] += general[advisory.advisory_id]
-            diff[hi] -= general[advisory.advisory_id]
-    residual, total = [], 0
-    for i in range(n):
-        total += diff[i]
-        residual.append(total)
-    # best[i]: the installable release >= i with the least residual, the newest among ties
-    best: list[int | None] = [None] * (n + 1)
-    at, low = None, None
-    for i in range(n - 1, -1, -1):
-        if i not in package.gone and (low is None or residual[i] < low):
-            low, at = residual[i], i
-        best[i] = at
+def propose(site: Site, assigned: dict, taken: set, spare: int, seed: int) -> tuple | None:
+    """(slots, worth, upgrades) of the way to close what `seed` leaves open, if worth taking."""
+    extra = site.solve(assigned, seed, taken, spare, site.catalog.params.nodes)
+    if extra is None:
+        return None
+    worth = sum(site.value(i, a) for i, a in extra.items())
+    if worth <= 0:
+        return None
+    return {site.slot(i, a) for i, a in extra.items()}, worth, extra
 
-    positions = {}
-    for deployment in deployments:
-        current = package.position(deployment.packages[package.key])
-        if current is not None and best[current + 1] is not None:
-            positions[deployment.deployment_id] = current
-    if not positions:
-        return
 
-    installable = [i for i in range(n) if i not in package.gone]
-    moves: dict[int, tuple] = {}    # current -> (target, closed advisories, cost, harmless)
-
-    def move(current: int) -> tuple:
-        held = [(a, spans, next(hi for lo, hi in spans if lo <= current < hi))
-                for a, spans in package.advisories if covers(spans, current)]
-        target = best[current + 1]
-        later = installable[bisect_left(installable, current + 1):]
-        closable = [h for h in held if later and later[-1] >= h[2]]
-        if closable and all(covers(h[1], target) for h in closable):
-            # The cheapest release closes nothing: take the cheapest one that does.
-            target = min((i for i in later if any(not covers(h[1], i) for h in closable)),
-                         key=lambda i: (residual[i], -i))
-        closed, kept = [], 0
-        for advisory, spans, _ in held:
-            if covers(spans, target):
-                kept += general[advisory.advisory_id]
+def settle(site: Site, assigned: dict, proposals: dict, taken: set, spare: int) -> None:
+    """Apply every proposal that needs no further slot, best first."""
+    while True:
+        free = [(worth, -len(extra), -seed, extra)
+                for seed, (slots, worth, extra) in proposals.items() if slots <= taken]
+        if not free:
+            return
+        extra = max(free, key=lambda entry: entry[:3])[3]
+        assigned.update(extra)
+        near = {v for i in extra for v in site.allow[i]}
+        for seed in site.choices:
+            if seed in assigned:
+                proposals.pop(seed, None)
+                continue
+            found = proposals.get(seed)
+            if found is None:
+                if seed not in near:
+                    continue
+            elif len(found[2]) == 1:
+                (i, a), = found[2].items()
+                if site.fits(assigned, i, a):
+                    continue
+            found = propose(site, assigned, taken, spare, seed)
+            if found is None:
+                proposals.pop(seed, None)
             else:
-                closed.append(advisory)
-        opened = residual[target] - kept
-        return target, closed, opened + params.leftover * residual[target], opened == 0
-
-    for deployment in deployments:
-        current = positions.get(deployment.deployment_id)
-        if current is None:
-            continue
-        if current not in moves:
-            moves[current] = move(current)
-        target, closed, cost, harmless = moves[current]
-        value = -cost
-        for advisory in closed:
-            exposure = deployment.exposures.get(advisory.advisory_id)
-            due = exposure.fix_by if exposure else day + fix_days(advisory.severity)
-            value += advisory.severity * forecast.factor(advisory, due)
-        value *= deployment.criticality
-        priority = value * waits[deployment.deployment_id] * damp // scale
-        found[(deployment.deployment_id, package.key)] = Option(
-            deployment.deployment_id, package.key, target, value, priority, bool(closed),
-            harmless)
+                proposals[seed] = found
 
 
-def slot_of(option: Option) -> tuple:
-    """Options with equal slot keys share one slot."""
-    if is_shared(option.package):
-        return 1, option.package, option.target, ""
-    return 0, option.package, option.target, option.deployment
+def urgency(site: Site) -> int:
+    """How much is open on a deployment: who is proposed for first, should work run short."""
+    general = site.catalog.general
+    return site.deployment.criticality * sum(general.get(a, 0) for a in site.deployment.exposures)
 
 
-def worth_slots(found: dict) -> list[tuple]:
-    """Slot keys whose upgrades are together worth something, most first."""
-    gains: dict[tuple, int] = {}
-    for option in found.values():
-        if option.priority > 0:
-            slot = slot_of(option)
-            gains[slot] = gains.get(slot, 0) + option.priority
-    return sorted(gains, key=lambda slot: (-gains[slot], slot))
+def needs_of(proposals: dict, taken: set) -> dict:
+    """{slots still needed: most worth} of one deployment's proposals."""
+    needs: dict = {}
+    for wanted, worth, _ in proposals.values():
+        need = frozenset(wanted - taken)
+        if need and worth > needs.get(need, 0):
+            needs[need] = worth
+    return needs
 
 
-def complete(found: dict, taken: set, slots: int) -> list[Option]:
-    """Every option that goes with the `taken` slots, and rule 4: while a slot is left, no
-    pair that could close an exposure stays out."""
-    def rides(option: Option) -> bool:
-        return slot_of(option) in taken and (
-            option.priority > 0 or option.closes or option.harmless)
+def best_slots(needs: dict, spare: int, exponent: float) -> set | None:
+    """The slots worth taking next: those whose proposals are worth most per slot."""
+    offers: dict = {}                       # slot set -> {deployment: worth}
+    for d, found in needs.items():
+        for need, worth in found.items():
+            if len(need) <= spare:
+                offers.setdefault(need, {})[d] = worth
+    if not offers:
+        return None
+    totals = {}
+    for need, by in offers.items():
+        gain = dict(by)
+        if len(need) > 1:                   # what a part of the set pays for comes with it
+            members = sorted(need)
+            for chosen in range(1, (1 << len(members)) - 1):
+                part = frozenset(members[i] for i in bits(chosen))
+                for d, worth in offers.get(part, {}).items():
+                    if worth > gain.get(d, 0):
+                        gain[d] = worth
+        totals[need] = sum(gain.values()) / len(need) ** exponent
+    ranked = sorted(totals, key=lambda need: (-totals[need], len(need), sorted(need)))
+    picked = set(ranked[0])
+    for need in ranked[1:]:                 # many slots left: take several sets at a time
+        if len(picked | need) > spare // BATCH:
+            break
+        picked |= need
+    return picked
 
-    if len(taken) < slots:
-        closing = sorted((pair for pair, o in found.items() if o.closes and not rides(o)),
-                         key=lambda pair: (-found[pair].priority, pair))
-        for pair in closing:
-            slot = slot_of(found[pair])
-            if slot not in taken and len(taken) < slots:
-                taken.add(slot)
-    return [o for o in found.values() if rides(o)]
+
+def used(sites: dict, assigned: dict) -> set:
+    return {sites[d].slot(i, a) for d, moved in assigned.items() for i, a in moved.items()}
 
 
-def upgrades(snapshot: FleetSnapshot, chosen) -> list[Upgrade]:
-    """The plan's upgrades, naming each release as it was released."""
-    return [Upgrade(o.deployment, o.package, snapshot.releases[o.package][o.target])
-            for o in sorted(chosen, key=lambda o: (o.deployment, o.package))]
+def choose(sites: dict[str, Site], slots: int) -> tuple[set, dict]:
+    """The slots taken and, for each deployment, its upgrades as {package: value}."""
+    taken: set = set()
+    assigned: dict = {d: {} for d in sites}
+    proposals: dict = {d: {} for d in sites}
+    if not sites:
+        return taken, assigned
+    catalog = next(iter(sites.values())).catalog
+    deadline = time.perf_counter() + catalog.params.seconds
+    for d, site in sorted(sites.items(), key=lambda row: (-urgency(row[1]), row[0])):
+        if time.perf_counter() > deadline:
+            catalog.work = 0            # from here on only upgrades that move nothing else
+        for seed in site.choices:
+            found = propose(site, assigned[d], taken, slots, seed)
+            if found is not None:
+                proposals[d][seed] = found
+        settle(site, assigned[d], proposals[d], taken, slots)
+    needs = {d: needs_of(found, taken) for d, found in proposals.items()}
+    while len(taken) < slots:
+        picked = best_slots(needs, slots - len(taken), catalog.params.exponent)
+        if picked is None:
+            break
+        taken |= picked
+        spare = slots - len(taken)
+        touched = [d for d, found in proposals.items()
+                   if any(wanted & picked for wanted, _, _ in found.values())]
+        for d in touched:
+            settle(sites[d], assigned[d], proposals[d], taken, spare)
+        # A set can be picked whose slots not every deployment ends up using: count only what
+        # is used, or the rest of the day would be planned around slots nothing fills.
+        taken = used(sites, assigned)
+        for d in touched:
+            needs[d] = needs_of(proposals[d], taken)
+    return taken, assigned
 
 
 def plan(snapshot: FleetSnapshot, day: int, slots: int,
          params: Params = Params()) -> list[Upgrade]:
     if slots <= 0:
         return []
-    found = options(snapshot, day, params)
-    return upgrades(snapshot, complete(found, set(worth_slots(found)[:slots]), slots))
+    sites = sites_of(Catalog(snapshot, day, params))
+    taken, assigned = choose(sites, slots)
+    chosen = {}
+    for d, moved in assigned.items():
+        if not moved:
+            continue
+        site = sites[d]
+        if not site.holds(moved):
+            raise AssertionError(f"a requirement would break on {d}")
+        chosen[d] = {site.names[i]: site.versions[i][a] for i, a in sorted(moved.items())}
+    if len(taken) < slots:
+        upgrades = walk(snapshot, day, slots, chosen)
+    else:
+        upgrades = [Upgrade(d, package, version)
+                    for d, moves in chosen.items() for package, version in moves.items()]
+    # Name each release as it was released, in a fixed order.
+    return sorted(upgrades, key=lambda u: (u.deployment_id, u.package))

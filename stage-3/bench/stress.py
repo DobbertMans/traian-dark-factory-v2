@@ -5,7 +5,8 @@
 
 `volume`: 300 deployments x 30 packages, 100 packages over the four ecosystems, 3,000
 releases (some yanked), 600 advisories, freezes. `mild` draws requirements as the harness
-does, `dense` gives every release ten of them, `chain` makes each package require the next.
+does, `loose` as tests/populate.py does (up to ten, ranges 5 to 20 releases wide), `dense`
+gives every release ten tight ones, `chain` makes each package require the next.
 The planner is called directly, not through `plan_day`, so no fallback can hide an error.
 """
 from __future__ import annotations
@@ -19,14 +20,13 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Freeze,  # noqa: E402
-                        PackageId, Range)
+                        PackageId, Range, Release, Requirement, Scan, Settings)
+from app.planner_lib.policy import plan  # noqa: E402
 from app.versions import ECOSYSTEMS, parse_version  # noqa: E402
-import proto  # noqa: E402
 
-PLAN = proto.plan
+PLAN = plan
 TEXT = {"plain": "1.{}.0", "wren": "1.{}.0", "heron": "1.{}", "crane": "1.{}-1"}
 
 
@@ -101,7 +101,19 @@ def violation(snapshot, day: int, slots: int, plan: list, requires,
 
 # --- snapshots ------------------------------------------------------------------------
 
-def snapshot_of(releases, installable, advisories, deployments, day) -> FleetSnapshot:
+def requirer(snapshot):
+    """The snapshot's requirements as (package, version) -> [(required package, range)]."""
+    def requires(key, v):
+        return [(r.package, r.range) for r in snapshot.release_records[key, v].requires]
+    return requires
+
+
+def deployment_of(deployment_id, team, criticality, packages, freezes=()):
+    return Deployment(deployment_id, team, [Settings(0, criticality, tuple(range(7)))],
+                      [Scan(0, packages)], {}, [], list(freezes))
+
+
+def snapshot_of(releases, installable, advisories, deployments, day, needs) -> FleetSnapshot:
     by_package: dict = {k: {} for k in releases}
     for advisory in advisories:
         by_package[advisory.package][advisory.advisory_id] = advisory
@@ -112,8 +124,11 @@ def snapshot_of(releases, installable, advisories, deployments, day) -> FleetSna
                     deployment.exposures[advisory.advisory_id] = Exposure(
                         deployment.deployment_id, advisory.advisory_id, 0,
                         advisory.fix_by(0))
+    records = {(k, v): Release(k, v, 0, None, tuple(
+        Requirement(d, wanted) for d, wanted in needs.get((k, v), ())))
+        for k, found in releases.items() for v in found}
     return FleetSnapshot(day, deployments, {a.advisory_id: a for a in advisories},
-                         by_package, releases, installable, {})
+                         by_package, releases, installable, records, {})
 
 
 def small(seed: int):
@@ -145,11 +160,10 @@ def small(seed: int):
     deployments = {}
     for i in range(rng.randint(1, 3)):
         run = rng.sample(keys, rng.randint(1, len(keys)))
-        deployments[f"d{i}"] = Deployment(
-            f"d{i}", "t1", rng.randint(1, 5), tuple(range(7)),
-            {k: rng.choice(releases[k]) for k in run}, 0, {}, [])
-    snapshot = snapshot_of(releases, installable, advisories, deployments, 10)
-    return snapshot, lambda k, v: needs.get((k, v), ()), rng.randint(0, 4)
+        deployments[f"d{i}"] = deployment_of(
+            f"d{i}", "t1", rng.randint(1, 5), {k: rng.choice(releases[k]) for k in run})
+    snapshot = snapshot_of(releases, installable, advisories, deployments, 10, needs)
+    return snapshot, rng.randint(0, 4)
 
 
 def large(shape: str, seed: int = 1):
@@ -165,14 +179,23 @@ def large(shape: str, seed: int = 1):
             peers = [d for d in peers if int(d.name[1:]) < n]
             chosen = [] if rng.random() < 0.5 or not peers else \
                 rng.sample(peers, min(len(peers), rng.randint(1, 3)))
+        elif shape == "loose":
+            peers = [d for d in keys if d.ecosystem == k.ecosystem and d != k]
+            chosen = []                       # drawn per release below
         elif shape == "dense":
             chosen = peers[:10] if len(peers) <= 10 else rng.sample(peers, 10)
         else:
             chosen = [d for d in peers if int(d.name[1:]) > n][:1]
         for i, v in enumerate(releases[k]):
             wanted = []
+            if shape == "loose":
+                chosen = rng.sample(peers, rng.randint(0, 10))
             for d in chosen:
-                if shape == "mild":
+                if shape == "loose":
+                    low = max(0, i - rng.randint(5, 20))
+                    high = i + rng.randint(5, 20)
+                    high = None if high > 29 else high
+                elif shape == "mild":
                     low = 0 if rng.random() < 0.5 else None
                     high = None if rng.random() < 0.4 else min(29, i + rng.randint(1, 6))
                 else:                          # move together, within a few releases
@@ -194,20 +217,18 @@ def large(shape: str, seed: int = 1):
         packages = {k: releases[k][base if shape != "mild" else rng.randrange(25)]
                     for k in running}
         freezes = [Freeze(deployment_id, 180, 182)] if i % 10 == 0 else []
-        deployments[deployment_id] = Deployment(
-            deployment_id, f"t{i % 20}", rng.randint(1, 5), tuple(range(7)), packages, 0, {},
-            freezes)
-    snapshot = snapshot_of(releases, installable, advisories, deployments, 179)
-    return snapshot, lambda k, v: needs.get((k, v), ())
+        deployments[deployment_id] = deployment_of(
+            deployment_id, f"t{i % 20}", rng.randint(1, 5), packages, freezes)
+    return snapshot_of(releases, installable, advisories, deployments, 179, needs)
 
 
 # --- the two checks ---------------------------------------------------------------------
 
 def _case(seed: int):
-    snapshot, requires, slots = small(seed)
+    snapshot, slots = small(seed)
     try:
-        plan = PLAN(snapshot, 10, slots, requires)
-        found = violation(snapshot, 10, slots, plan, requires, brute=True)
+        chosen = PLAN(snapshot, 10, slots)
+        found = violation(snapshot, 10, slots, chosen, requirer(snapshot), brute=True)
     except Exception as error:  # pylint: disable=broad-exception-caught
         found = f"{type(error).__name__}: {error}"
     return (seed, found) if found else None
@@ -221,16 +242,19 @@ def fuzz(cases: int) -> dict:
 
 def volume() -> dict:
     out = {}
-    for shape in ("mild", "dense", "chain"):
-        snapshot, requires = large(shape)
-        for slots in (18, 1000):
-            started = time.perf_counter()
-            plan = PLAN(snapshot, 179, slots, requires)
-            seconds = time.perf_counter() - started
+    for shape in ("mild", "loose", "dense", "chain"):
+        snapshot = large(shape)
+        for slots in (12, 18, 1000):
+            seconds = []
+            for _ in range(7):
+                started = time.perf_counter()
+                chosen = PLAN(snapshot, 179, slots)
+                seconds.append(time.perf_counter() - started)
             out[f"{shape}_slots{slots}"] = {
-                "ms": round(1000 * seconds, 1), "upgrades": len(plan),
-                "slots_taken": len({u.slot for u in plan}),
-                "violation": violation(snapshot, 179, slots, plan, requires)}
+                "median_ms": round(1000 * sorted(seconds)[3], 1),
+                "max_ms": round(1000 * max(seconds), 1), "upgrades": len(chosen),
+                "slots_taken": len({u.slot for u in chosen}),
+                "violation": violation(snapshot, 179, slots, chosen, requirer(snapshot))}
     return out
 
 

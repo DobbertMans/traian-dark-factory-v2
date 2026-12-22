@@ -1,12 +1,11 @@
-"""One-factor sweeps of the bundle planner on tuning seeds, default size, every profile.
+"""One-factor sweeps of the planner on tuning seeds, default size, every profile.
 
-    python stage-3/bench/sweep.py '{"per_seed": 1}' '{"per_seed": 2, "gap_percent": 20}' ...
+    python stage-3/bench/sweep.py '{"exponent": 1.0}' '{"gap_percent": 20}' ...
 
-Each argument overrides fields of `proto.Bundling` or `policy.Params`.
+Each argument overrides fields of `valuation.Params`; "{}" is what the service runs.
 """
 from __future__ import annotations
 
-import dataclasses
 import json
 import multiprocessing
 import statistics
@@ -14,26 +13,19 @@ import sys
 from functools import partial
 
 import sim  # noqa: I001  (first: it puts the stage's app on the path)
-import proto
-from app.planner_lib.policy import Params
-
-
-def planner_of(spec: dict):
-    if spec == "start":
-        return proto.starting
-    how = {f.name for f in dataclasses.fields(proto.Bundling)}
-    return partial(proto.plan,
-                   how=proto.Bundling(**{k: v for k, v in spec.items() if k in how}),
-                   params=Params(**{k: v for k, v in spec.items() if k not in how}))
+from app.planner_lib.policy import plan
+from app.planner_lib.starting import starting_plan
+from app.planner_lib.valuation import Params
 
 
 def _one(job):
     index, spec, seed, profile, size = job
-    return index, sim.play(seed, profile, size, planner_of(spec))
+    planner = starting_plan if spec is None else partial(plan, params=Params(**spec))
+    return index, sim.play(seed, profile, size, planner)
 
 
 def sweep(specs: list, seeds: list, sizes: list = ("default",)) -> list:
-    jobs = [(i, spec, seed, profile, size) for i, spec in enumerate(["start", *specs])
+    jobs = [(i, spec, seed, profile, size) for i, spec in enumerate([None, *specs])
             for seed in seeds for profile in sim.PROFILES for size in sizes]
     with multiprocessing.Pool() as pool:
         rows = pool.map(_one, jobs, chunksize=1)

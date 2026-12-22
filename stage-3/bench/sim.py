@@ -2,8 +2,10 @@
 
 `world_3.World` keeps the truth, asks for one plan a day and checks it against rules 3 and 4
 (requirements, shared slots, yanks, freezes, the exhaustive closing-set search) with its own
-code; only the transport and the read-backs are replaced. A planner is called as
-`planner(snapshot, day, slots, requires)`. Set EXPOSURE_HARNESS to the harness's test folder.
+code; only the transport and the read-backs are replaced. The planner is called as
+`planner(snapshot, day, slots)` with the service's own `FleetSnapshot`, holding the latest
+settings and scan of each deployment (no history). Set EXPOSURE_HARNESS to the harness's test
+folder.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[1]))
 import world_3  # noqa: E402
 
 from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Freeze,  # noqa: E402
-                        PackageId, Range)
+                        PackageId, Range, Release, Requirement, Scan, Settings)
 from app.versions import parse_version  # noqa: E402
 
 PROFILES = world_3.PROFILES
@@ -39,7 +41,7 @@ def _key(name: str) -> PackageId:
 class BenchWorld(world_3.World):
     def __init__(self, quarter: dict, planner):
         self._parsed: dict[tuple, object] = {}
-        self._requires: dict[tuple, tuple] = {}
+        self._records: dict[tuple, Release] = {}
         super().__init__(quarter, _NoService())
         self.planner = planner
         self.plan_seconds: list[float] = []
@@ -52,15 +54,17 @@ class BenchWorld(world_3.World):
             found = self._parsed[(ecosystem, text)] = parse_version(ecosystem, text)
         return found
 
-    def requires(self, package: PackageId, version) -> tuple:
-        found = self._requires.get((package, version.key))
+    def record(self, package: PackageId, version) -> Release:
+        found = self._records.get((package, version.key))
         if found is None:
             name = f"{package.ecosystem}/{package.name}"
-            found = tuple(
-                (_key(dep), Range(self.version(package.ecosystem, wanted["introduced"]),
+            requires = tuple(
+                Requirement(_key(dep),
+                            Range(self.version(package.ecosystem, wanted["introduced"]),
                                   self.version(package.ecosystem, wanted["fixed"])))
                 for dep, wanted in self.needs(name, version.text))
-            self._requires[(package, version.key)] = found
+            found = self._records[(package, version.key)] = Release(
+                package, version, 0, None, requires)
         return found
 
     def snapshot(self) -> FleetSnapshot:
@@ -90,11 +94,15 @@ class BenchWorld(world_3.World):
                 for a, e in self.open[deployment_id].items()}
             freezes = [Freeze(deployment_id, first, last)
                        for first, last in self.frozen.get(deployment_id, ())]
+            scanned = self.scanned[deployment_id]
             deployments[deployment_id] = Deployment(
-                deployment_id, row["team_id"], row["criticality"], tuple(row["windows"]),
-                packages, self.scanned[deployment_id], exposures, freezes)
+                deployment_id, row["team_id"],
+                [Settings(0, row["criticality"], tuple(row["windows"]))],
+                [] if scanned is None else [Scan(scanned, packages)], exposures, [], freezes)
+        records = {(key, v): self.record(key, v) for key, found in releases.items()
+                   for v in found}
         return FleetSnapshot(self.accepted, deployments, advisories, by_package, releases,
-                             installable, {})
+                             installable, records, {})
 
     def send(self, path: str, token: str, body: dict, *expected: int) -> dict:
         self.accepted = max(self.accepted, body["day"])
@@ -102,7 +110,7 @@ class BenchWorld(world_3.World):
             return {}
         snapshot = self.snapshot()
         started = time.perf_counter()
-        chosen = self.planner(snapshot, body["day"], body["slots"], self.requires)
+        chosen = self.planner(snapshot, body["day"], body["slots"])
         self.plan_seconds.append(time.perf_counter() - started)
         upgrades = [{"deployment_id": u.deployment_id, "ecosystem": u.package.ecosystem,
                      "package": u.package.name, "version": u.version.text} for u in chosen]

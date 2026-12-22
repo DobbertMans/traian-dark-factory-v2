@@ -22,7 +22,7 @@ HELD = list(range(5000, 5020))
 
 def _one(job):
     name, seed, profile, size = job
-    return name, sim.play(seed, profile, size, FAMILIES[name])
+    return name, sim.play(seed, profile, size, FAMILIES[name]())
 
 
 def quantile(values, q):

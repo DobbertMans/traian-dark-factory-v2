@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 from app.domain import FIX_DAYS, Advisory, FleetSnapshot, PackageId
 from app.versions import Version
@@ -10,6 +10,14 @@ from app.versions import Version
 
 def fix_days(severity: int) -> int:
     return next(days for floor, days in FIX_DAYS if severity >= floor)
+
+
+def bits(mask: int) -> Iterator[int]:
+    """The positions of a mask's set bits, lowest first."""
+    while mask:
+        low = mask & -mask
+        yield low.bit_length() - 1
+        mask ^= low
 
 
 class Package:
@@ -50,10 +58,6 @@ class Package:
         """The position of the release that is the same version as `version`."""
         i = bisect_left(self.keys, version.key)
         return i if i < len(self.keys) and self.keys[i] == version.key else None
-
-
-def covers(spans: list, i: int) -> bool:
-    return any(lo <= i < hi for lo, hi in spans)
 
 
 def packages_of(snapshot: FleetSnapshot) -> dict[PackageId, Package]:
