@@ -126,6 +126,14 @@ class RangeBody(Body):
         return Range(introduced, fixed)
 
 
+Ranges = Annotated[list[RangeBody], Field(min_length=1, max_length=10)]
+Severity = Annotated[int, Field(ge=0, le=100)]
+
+
+def parse_ranges(ranges: list[RangeBody], ecosystem: str) -> tuple[Range, ...]:
+    return tuple(r.to_domain(ecosystem) for r in ranges)
+
+
 class RequirementBody(Body):
     package: PackageName
     range: RangeBody
@@ -154,13 +162,13 @@ class YankBody(DatedBody, PackageVersion):
 
 class AdvisoryBody(DatedBody, PackageFields):
     advisory_id: Id
-    ranges: Annotated[list[RangeBody], Field(min_length=1, max_length=10)]
-    severity: Annotated[int, Field(ge=0, le=100)]
+    ranges: Ranges
+    severity: Severity
     likelihood: Annotated[int, Field(ge=0, le=1000)]
 
     @property
     def parsed_ranges(self) -> tuple[Range, ...]:
-        return tuple(r.to_domain(self.ecosystem) for r in self.ranges)
+        return parse_ranges(self.ranges, self.ecosystem)
 
     @model_validator(mode="after")
     def _ranges_of_ecosystem(self) -> AdvisoryBody:
@@ -168,8 +176,41 @@ class AdvisoryBody(DatedBody, PackageFields):
         return self
 
 
-class ExploitedBody(DatedBody):
+class AmendmentBody(DatedBody):
+    ranges: Ranges = None  # type: ignore[assignment]
+    severity: Severity = None  # type: ignore[assignment]
+
+    @model_validator(mode="after")
+    def _amends_something(self) -> AmendmentBody:
+        if self.ranges is None and self.severity is None:
+            raise ValueError("ranges or severity is required")
+        return self
+
+
+class WithdrawalBody(DatedBody):
     pass
+
+
+class ExploitedBody(DatedBody):
+    since: Day = None  # type: ignore[assignment]
+
+    @model_validator(mode="after")
+    def _not_ahead(self) -> ExploitedBody:
+        if self.since is not None and self.since > self.day:
+            raise ValueError("since must not be after day")
+        return self
+
+
+class AcceptanceBody(DatedBody):
+    deployment_id: Id
+    advisory_id: Id
+    until: Day
+
+    @model_validator(mode="after")
+    def _ordered(self) -> AcceptanceBody:
+        if self.until < self.day:
+            raise ValueError("until must not be before day")
+        return self
 
 
 class ScanBody(DatedBody):
