@@ -2,15 +2,16 @@
 
 Events come in the order the service accepted them, which is the order of their moments except
 for late scans. An event that is the latest moment opens and closes exposures as of its day. A
-late scan has the exposures it touches worked out again from all moments; those that turn out
+late scan has the exposures it touches worked out again from its day on; those that turn out
 different are kept as superseded, for reading what was known before.
 """
 from __future__ import annotations
 
-from bisect import insort
+from bisect import bisect_left, insort
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
+from operator import attrgetter
 
 from app.domain import (
     Acceptance,
@@ -26,6 +27,7 @@ from app.domain import (
 from app.timeline import Timeline, Totals
 
 Exposed = tuple[Deployment, Exposure]
+_day_of = attrgetter("day")
 
 
 class History:
@@ -80,7 +82,7 @@ class History:
     def scan(self, deployment: Deployment, scan: Scan) -> None:
         last = deployment.last_scan_by(scan.day)
         before = last.packages if last else {}
-        insort(deployment.scans, scan, key=lambda other: other.day)
+        insort(deployment.scans, scan, key=_day_of)
         latest = scan.day == scan.known  # no moment follows it
         for package in before.keys() | scan.packages.keys():
             old, new = before.get(package), scan.packages.get(package)
@@ -91,7 +93,7 @@ class History:
                     affected = new is not None and advisory.affects(new)
                     self._set_exposed(deployment, advisory, affected, scan.day)
                 elif any(_covers(r, old) != _covers(r, new) for r in advisory.revisions):
-                    self._work_out_again(deployment, advisory, scan.known)
+                    self._work_out_again(deployment, advisory, scan)
 
     @contextmanager
     def _reweighed(self, exposed: list[Exposed], first: int, known: int) -> Iterator[None]:
@@ -136,18 +138,20 @@ class History:
         else:
             insort(deployment.closed_exposures, exposure, key=lambda e: e.closed_day)
 
-    def _work_out_again(self, deployment: Deployment, advisory: Advisory, known: int) -> None:
+    def _work_out_again(self, deployment: Deployment, advisory: Advisory, late: Scan) -> None:
+        touched = list(_exposures_to(deployment, advisory, late.day - 1))
         carried = self._carried.get((deployment.deployment_id, advisory.advisory_id))
-        periods = exposed_periods(deployment.scans, advisory, carried)
-        for exposure in list(_exposures_to(deployment, advisory, 0)):
+        periods = _periods_from(late.day, deployment.scans, advisory, touched, carried)
+        for exposure in touched:
             period = (exposure.opened_day, exposure.closed_day)
             if period in periods:
                 periods.remove(period)
             else:
-                self._supersede(deployment, exposure, known)
+                self._supersede(deployment, exposure, late.known)
         for opened_day, closed_day in periods:
-            exposure = Exposure(deployment.deployment_id, advisory, opened_day, known, closed_day)
-            self._add(deployment, exposure, known)
+            exposure = Exposure(
+                deployment.deployment_id, advisory, opened_day, late.known, closed_day)
+            self._add(deployment, exposure, late.known)
 
     def _supersede(self, deployment: Deployment, exposure: Exposure, known: int) -> None:
         self._timeline.remove(deployment, exposure, exposure.opened_day, known)
@@ -173,17 +177,25 @@ def _covers(revision: Revision, version: object) -> bool:
     return version is not None and revision.covers(version)
 
 
-def exposed_periods(
-    scans: list[Scan], advisory: Advisory, carried: int | None = None
+def _periods_from(
+    day: int, scans: list[Scan], advisory: Advisory, touched: list[Exposure], carried: int | None
 ) -> list[tuple[int, int | None]]:
-    """The days on which each exposure to the advisory opened and closed, going through every
-    moment at which a deployment with these scans ran something else or the advisory covered
-    something else. Those that opened and closed on one day are left out. ``carried`` is the
-    opening day of the one the first scan starts with, if that is earlier than the scan."""
-    moments = sorted((*scans, *advisory.revisions), key=lambda moment: (moment.day, moment.number))
+    """The days on which each exposure not over before ``day`` opened and closed, going through
+    every moment from then on at which the deployment ran something else or the advisory covered
+    something else. Those that opened and closed on one day are left out.
+
+    ``touched`` are these exposures as known so far, which is right up to ``day``. ``carried`` is
+    the opening day of the one the first scan starts with, if that is earlier than the scan."""
+    first_scan = bisect_left(scans, day, key=_day_of)
+    first_revision = bisect_left(advisory.revisions, day, key=_day_of)
+    opened_day = version = None
+    if first_scan > 0:
+        version = scans[first_scan - 1].packages.get(advisory.package)
+        opened_day = next((e.opened_day for e in touched if e.opened_day < day), None)
+    revision = advisory.revisions[first_revision - 1] if first_revision > 0 else None
     periods: list[tuple[int, int | None]] = []
-    version = revision = opened_day = None
-    for moment in moments:
+    moments = (*scans[first_scan:], *advisory.revisions[first_revision:])
+    for moment in sorted(moments, key=lambda moment: (moment.day, moment.number)):
         if isinstance(moment, Scan):
             version = moment.packages.get(advisory.package)
         else:
