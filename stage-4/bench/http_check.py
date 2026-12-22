@@ -3,7 +3,7 @@
     python stage-4/bench/http_check.py 5000:standard:default 5000:shared:largest
 
 Starts one service process per quarter on a free port, with an empty data directory. The
-audit includes world_3's reads of the past.
+audit includes world_4's reads of the past, and of what was known then.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import httpx
 
 import sim
 from families import FAMILIES
-import world_3
+import world_4
 
 STAGE = pathlib.Path(__file__).resolve().parents[1]
 
@@ -45,7 +45,7 @@ def check(seed: int, profile: str, size: str) -> dict:
                         break
                 except httpx.TransportError:
                     time.sleep(0.1)
-            service = world_3.Http(base)
+            service = world_4.Http(base)
             plan_seconds: list[float] = []
             post = service.post
 
@@ -57,12 +57,12 @@ def check(seed: int, profile: str, size: str) -> dict:
                 return answer
 
             service.post = timed
-            world = world_3.World(sim.quarter_of(seed, profile, size), service)
+            world = world_4.World(sim.quarter_of(seed, profile, size), service)
             broke = None
             try:
                 world.play()
-                world_3.audit(world)
-            except world_3.WorldError as error:
+                world_4.audit(world)
+            except world_4.WorldError as error:
                 broke = str(error)[:300]
             service.close()
         finally:

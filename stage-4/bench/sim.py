@@ -5,7 +5,7 @@ with its own code; only the transport and the read-backs are replaced. It report
 late, accepts some risk and leaves some upgrades undone. The planner is called as
 `planner(snapshot, day, slots)` with the service's own `FleetSnapshot`, holding the latest
 settings and scan of each deployment (no history), what has been told of each advisory, the
-exposures open and not accepted, and the plans made so far. Set EXPOSURE_HARNESS to the
+open exposures, the acceptances and the plans made so far. Set EXPOSURE_HARNESS to the
 harness's test folder.
 """
 from __future__ import annotations
@@ -24,8 +24,9 @@ sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[1]))
 import world_3  # noqa: E402
 import world_4  # noqa: E402
 
-from app.domain import (Advisory, Deployment, Exposure, FleetSnapshot, Freeze,  # noqa: E402
-                        PackageId, Plan, Range, Release, Requirement, Scan, Settings)
+from app.domain import (Acceptance, Advisory, Deployment, Exposure,  # noqa: E402
+                        FleetSnapshot, Freeze, PackageId, Plan, Range, Release, Requirement,
+                        Revision, Scan, Settings)
 from app.versions import parse_version  # noqa: E402
 
 PROFILES = world_4.PROFILES
@@ -70,6 +71,10 @@ class BenchWorld(world_4.World):
                 package, version, 0, None, requires)
         return found
 
+    def ranges(self, package: PackageId, rows: list) -> tuple:
+        return tuple(Range(self.version(package.ecosystem, r["introduced"]),
+                           self.version(package.ecosystem, r["fixed"])) for r in rows)
+
     def snapshot(self) -> FleetSnapshot:
         """What the service would hand `plan_day` after being told what this world told it."""
         releases, installable = {}, {}
@@ -83,10 +88,11 @@ class BenchWorld(world_4.World):
             if advisory_id in self.gone:        # withdrawn: it exposes nothing
                 continue
             key = _key(self.key_of(row))
-            ranges = tuple(Range(self.version(key.ecosystem, r["introduced"]),
-                                 self.version(key.ecosystem, r["fixed"])) for r in row["ranges"])
-            advisory = Advisory(advisory_id, key, ranges, row["severity"], row["likelihood"],
-                                row["day"], row["exploited_day"])
+            revisions = [Revision(day, number, self.ranges(key, ranges), severity)
+                         for day, number, ranges, severity in self.revisions[advisory_id]]
+            advisory = Advisory(advisory_id, key, revisions[-1].ranges, row["severity"],
+                                row["likelihood"], row["day"], row["exploited_day"],
+                                revisions=revisions)
             advisories[advisory_id] = advisory
             by_package.setdefault(key, {})[advisory_id] = advisory
         deployments = {}
@@ -94,20 +100,20 @@ class BenchWorld(world_4.World):
             packages = {_key(name): self.version(name.split("/")[0], v)
                         for name, v in (self.reported[deployment_id] or {}).items()}
             exposures = {
-                e["advisory_id"]: Exposure(
-                    deployment_id, e["advisory_id"], e["opened_day"],
-                    world_3.fix_by(e["opened_day"],
-                                   self.advisories[e["advisory_id"]]["severity"]))
-                for e in self.history(deployment_id)
-                if e["closed"] is None and
-                self.until(deployment_id, e["advisory_id"], self.accepted) is None}
+                e["advisory_id"]: Exposure(deployment_id, advisories[e["advisory_id"]],
+                                           e["opened_day"], e["opened_day"])
+                for e in self.history(deployment_id) if e["closed"] is None}
+            acceptances = {
+                a: [Acceptance(row["from"], row["until"]) for row in rows]
+                for (d, a), rows in self.acceptances.items() if d == deployment_id}
             freezes = [Freeze(deployment_id, first, last)
                        for first, last in self.frozen.get(deployment_id, ())]
             scanned = self.scanned[deployment_id]
             deployments[deployment_id] = Deployment(
                 deployment_id, row["team_id"],
                 [Settings(0, row["criticality"], tuple(row["windows"]))],
-                [] if scanned is None else [Scan(scanned, packages)], exposures, [], freezes)
+                [] if scanned is None else [Scan(scanned, 0, scanned, packages)], exposures,
+                acceptances=acceptances, freezes=freezes)
         records = {(key, v): self.record(key, v) for key, found in releases.items()
                    for v in found}
         return FleetSnapshot(self.accepted, deployments, advisories, by_package, releases,

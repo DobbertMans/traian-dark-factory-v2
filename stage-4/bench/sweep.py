@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
 import statistics
 import sys
 from functools import partial
@@ -48,5 +49,6 @@ def sweep(specs: list, seeds: list, sizes: list = ("default",)) -> list:
 
 
 if __name__ == "__main__":
-    for row in sweep([json.loads(a) for a in sys.argv[1:]], list(range(100, 105))):
+    last = int(os.environ.get("LAST", "105"))      # tuning seeds from 100 up to this one
+    for row in sweep([json.loads(a) for a in sys.argv[1:]], list(range(100, last))):
         print(json.dumps(row))

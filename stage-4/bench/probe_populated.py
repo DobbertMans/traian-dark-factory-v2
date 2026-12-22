@@ -19,7 +19,7 @@ import time
 import httpx
 
 import sim  # noqa: F401  (puts the harness on the path)
-import world_3
+import world_4
 from http_check import STAGE, free_port
 
 PROBE = STAGE.parent / "mandates/tools/crash_parallel_probe.py"
@@ -39,8 +39,8 @@ def main() -> None:
                         break
                 except httpx.TransportError:
                     time.sleep(0.1)
-            service = world_3.Http(base)
-            world = world_3.World(sim.quarter_of(5000, "shared", "largest"), service)
+            service = world_4.Http(base)
+            world = world_4.World(sim.quarter_of(5000, "shared", "largest"), service)
             while world.day < 120:
                 world.step()
             stop, plans = threading.Event(), []
