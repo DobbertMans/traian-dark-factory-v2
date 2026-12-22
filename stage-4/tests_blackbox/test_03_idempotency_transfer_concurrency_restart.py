@@ -1,4 +1,4 @@
-"""Black-box tests for Stage 1 §§2, 12, 13: idempotency, state transfer, concurrency, restart."""
+"""Black-box tests for Stage 1 §§2, 12, 13 & Stage 4 idempotency, transfer, concurrency, restart."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -16,6 +16,8 @@ from client import (
     get_stage1_url,
     get_stage2_export_file,
     get_stage2_url,
+    get_stage3_export_file,
+    get_stage3_url,
     new_key,
     standard_reset_payload,
 )
@@ -63,6 +65,35 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             ).status,
             201,
         )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/advisories",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={
+                    "advisory_id": "A2",
+                    "package": "libz",
+                    "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}],
+                    "severity": 50,
+                    "likelihood": 100,
+                    "day": 0,
+                },
+            ).status,
+            201,
+        )
+
+        # Scan d1 on day 0 with libz@1.0.0 so A1 is open for POST /acceptances idempotency check
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/deployments/d1/scans",
+                token="tok-scanner",
+                idempotency_key=new_key(),
+                json_body={"day": 0, "packages": [{"package": "libz", "version": "1.0.0"}]},
+            ).status,
+            200,
+        )
 
         mutating_calls = [
             ("tok-feed", "/releases", {"ecosystem": "heron", "package": "libz", "version": "1.1.0", "day": 1}),
@@ -70,7 +101,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 "tok-feed",
                 "/advisories",
                 {
-                    "advisory_id": "A2",
+                    "advisory_id": "A3",
                     "package": "libz",
                     "ranges": [{"introduced": "1.0.0", "fixed": "1.1.0"}],
                     "severity": 50,
@@ -79,10 +110,13 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 },
             ),
             ("tok-feed", "/advisories/A1/exploited", {"day": 1}),
+            ("tok-feed", "/advisories/A1/amendments", {"day": 1, "severity": 75}),
+            ("tok-feed", "/advisories/A2/withdrawal", {"day": 1}),
             ("tok-feed", "/yanks", {"ecosystem": "heron", "package": "libz", "version": "1.1.0", "day": 1}),
-            ("tok-scanner", "/deployments/d1/scans", {"day": 1, "packages": []}),
+            ("tok-scanner", "/deployments/d1/scans", {"day": 1, "packages": [{"package": "libz", "version": "1.0.0"}]}),
             ("tok-ops", "/deployments/d1/changes", {"day": 1, "criticality": 4}),
             ("tok-t1", "/freezes", {"deployment_id": "d1", "from": 2, "until": 3, "day": 1}),
+            ("tok-t1", "/acceptances", {"deployment_id": "d1", "advisory_id": "A1", "until": 10, "day": 1}),
             ("tok-ops", "/tokens", {"team_id": "t2", "token": "tok-t2-tmp", "day": 1}),
             ("tok-ops", "/plans", {"day": 1, "slots": 1}),
         ]
@@ -383,12 +417,49 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             ).status,
             201,
         )
+        # Stage 4 state in round-trip: amendment on day 7, acceptance on day 7, late scan on day 2
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/advisories/A1/amendments",
+                token="tok-feed",
+                idempotency_key=new_key(),
+                json_body={"day": 7, "severity": 95},
+            ).status,
+            200,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/acceptances",
+                token="tok-t1-rot",
+                idempotency_key=new_key(),
+                json_body={"deployment_id": "d1", "advisory_id": "A1", "until": 20, "day": 7},
+            ).status,
+            201,
+        )
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/deployments/d3/scans",
+                token="tok-scanner",
+                idempotency_key=new_key(),
+                json_body={"day": 2, "packages": [{"package": "libz", "version": "1.0.0"}]},
+            ).status,
+            200,
+        )
 
         before_summary = self.client.request("GET", "/summary", token="tok-ops").json()
         before_exps = self.client.request("GET", "/exposures", token="tok-ops").json()
         before_sum_3 = self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 3}).json()
         before_exps_3 = self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 3}).json()
         before_dep_3 = self.client.request("GET", "/deployments/d1", token="tok-ops", query={"as_of": 3}).json()
+        before_sum_3_known_5 = self.client.request(
+            "GET", "/summary", token="tok-ops", query={"as_of": 3, "known": 5}
+        ).json()
+        before_exps_3_known_5 = self.client.request(
+            "GET", "/exposures", token="tok-ops", query={"as_of": 3, "known": 5}
+        ).json()
         exported = self.client.export_state()
         self.assertEqual(exported.status, 200, exported.text)
         export_doc = exported.json()
@@ -432,7 +503,19 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             self.client.request("GET", "/deployments/d1", token="tok-ops", query={"as_of": 3}).json(),
             before_dep_3,
         )
+        self.assertEqual(
+            self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 3, "known": 5}).json(),
+            before_sum_3_known_5,
+        )
+        self.assertEqual(
+            self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 3, "known": 5}).json(),
+            before_exps_3_known_5,
+        )
+        # Verify d3 late scan is visible with as_of=3 (now) and excluded with as_of=3&known=5
+        self.assertIn("d3", {e["deployment_id"] for e in before_exps_3["exposures"]})
+        self.assertNotIn("d3", {e["deployment_id"] for e in before_exps_3_known_5["exposures"]})
         self.assertEqual(before_exps["exposures"][0]["via"], ["app"])
+        self.assertEqual(before_exps["exposures"][0]["accepted_until"], 20)
         assert_error(self, self.client.request("GET", "/deployments/d1", token="tok-t1"), 401, "unauthenticated")
         self.assertEqual(self.client.request("GET", "/deployments/d1", token="tok-t1-rot").status, 200)
         assert_error(
@@ -688,6 +771,16 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
                 422,
                 "validation_failed",
             )
+            assert_error(
+                self,
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6, "known": 5}),
+                422,
+                "validation_failed",
+            )
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6, "known": 6}).status,
+                200,
+            )
         elif s2_file:
             doc2 = json.loads(pathlib.Path(s2_file).read_text(encoding="utf-8"))
             self.assertEqual(self.client.import_state(doc2).status, 204)
@@ -774,6 +867,173 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             doc = json.loads(pathlib.Path(s1_file).read_text(encoding="utf-8"))
             self.assertEqual(self.client.import_state(doc).status, 204)
 
+        # Optional live Stage-3 -> Stage-4 transfer check when --stage3-url or --stage3-export-file is provided
+        s3_url = get_stage3_url()
+        s3_file = get_stage3_export_file()
+        if s3_url:
+            s3 = ExposureClient(s3_url, timeout=15.0)
+            self.assertEqual(s3.reset(standard_reset_payload()).status, 204)
+            s3_k_rel = new_key("s3-rel")
+            s3_rel_body = {"ecosystem": "wren", "package": "s3lib", "version": "1.0.0", "day": 1}
+            r_s3_rel = s3.request("POST", "/releases", token="tok-feed", idempotency_key=s3_k_rel, json_body=s3_rel_body)
+            self.assertEqual(r_s3_rel.status, 201, r_s3_rel.text)
+            self.assertEqual(
+                s3.request(
+                    "POST",
+                    "/releases",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={"ecosystem": "wren", "package": "s3lib", "version": "2.0.0", "day": 1},
+                ).status,
+                201,
+            )
+            self.assertEqual(
+                s3.request(
+                    "POST",
+                    "/releases",
+                    token="tok-feed",
+                    idempotency_key=new_key(),
+                    json_body={
+                        "ecosystem": "wren",
+                        "package": "s3app",
+                        "version": "1.0.0",
+                        "day": 1,
+                        "requires": [{"package": "s3lib", "range": {"introduced": "1.0.0", "fixed": "2.0.0"}}],
+                    },
+                ).status,
+                201,
+            )
+            s3_k_adv = new_key("s3-adv")
+            s3_adv_body = {
+                "advisory_id": "S3-ADV",
+                "ecosystem": "wren",
+                "package": "s3lib",
+                "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                "severity": 80,
+                "likelihood": 100,
+                "day": 2,
+            }
+            r_s3_adv = s3.request("POST", "/advisories", token="tok-feed", idempotency_key=s3_k_adv, json_body=s3_adv_body)
+            self.assertEqual(r_s3_adv.status, 201, r_s3_adv.text)
+            self.assertEqual(
+                s3.request(
+                    "POST",
+                    "/deployments/d1/scans",
+                    token="tok-scanner",
+                    idempotency_key=new_key(),
+                    json_body={
+                        "day": 3,
+                        "packages": [
+                            {"ecosystem": "wren", "package": "s3app", "version": "1.0.0"},
+                            {"ecosystem": "wren", "package": "s3lib", "version": "1.0.0"},
+                        ],
+                    },
+                ).status,
+                200,
+            )
+            # Advance Stage 3 highest day to H=20 so late-scan window (25 - 14 = 11) still hits H=20 floor!
+            self.assertEqual(
+                s3.request(
+                    "POST",
+                    "/plans",
+                    token="tok-ops",
+                    idempotency_key=new_key(),
+                    json_body={"day": 20, "slots": 0},
+                ).status,
+                201,
+            )
+            s3_exp_doc = s3.export_state()
+            self.assertEqual(s3_exp_doc.status, 200)
+            s4_imp = self.client.import_state(s3_exp_doc.json())
+            self.assertEqual(s4_imp.status, 204, s4_imp.text)
+
+            # Imported advisories have amended_day=null, withdrawn_day=null; exposures have accepted_until=null, via intact
+            adv_s4 = self.client.request("GET", "/advisories/S3-ADV", token="tok-ops").json()["advisory"]
+            self.assertIsNone(adv_s4["amended_day"])
+            self.assertIsNone(adv_s4["withdrawn_day"])
+            exps_s4 = self.client.request("GET", "/exposures", token="tok-ops").json()["exposures"]
+            self.assertEqual(len(exps_s4), 1)
+            self.assertEqual(exps_s4[0]["via"], ["s3app"])
+            self.assertIsNone(exps_s4[0]["accepted_until"])
+
+            # Exact replay of pre-export completed responses (Stage 3 advisory response has no amended_day/withdrawn_day!)
+            replay_s3_rel = self.client.request(
+                "POST", "/releases", token="tok-feed", idempotency_key=s3_k_rel, json_body=s3_rel_body
+            )
+            self.assertEqual(replay_s3_rel.status, r_s3_rel.status)
+            self.assertEqual(replay_s3_rel.json(), r_s3_rel.json())
+            replay_s3_adv = self.client.request(
+                "POST", "/advisories", token="tok-feed", idempotency_key=s3_k_adv, json_body=s3_adv_body
+            )
+            self.assertEqual(replay_s3_adv.status, r_s3_adv.status)
+            self.assertEqual(replay_s3_adv.json(), r_s3_adv.json())
+
+            # Advance Stage 4 to day 25 and verify scan < H (day 19) is 409 stale_time, while scan == H (day 20) succeeds
+            self.assertEqual(
+                self.client.request(
+                    "POST",
+                    "/acceptances",
+                    token="tok-t1",
+                    idempotency_key=new_key(),
+                    json_body={"deployment_id": "d1", "advisory_id": "S3-ADV", "until": 30, "day": 25},
+                ).status,
+                201,
+            )
+            assert_error(
+                self,
+                self.client.request(
+                    "POST",
+                    "/deployments/d2/scans",
+                    token="tok-scanner",
+                    idempotency_key=new_key(),
+                    json_body={"day": 19, "packages": []},
+                ),
+                409,
+                "stale_time",
+            )
+            self.assertEqual(
+                self.client.request(
+                    "POST",
+                    "/deployments/d2/scans",
+                    token="tok-scanner",
+                    idempotency_key=new_key(),
+                    json_body={"day": 20, "packages": []},
+                ).status,
+                200,
+            )
+            # Stage 3->4 import preserves as_of < H (19), while known < H (19) -> 422 validation_failed
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 19}).status,
+                200,
+            )
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 19, "known": 20}).status,
+                200,
+            )
+            assert_error(
+                self,
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 10, "known": 19}),
+                422,
+                "validation_failed",
+            )
+            assert_error(
+                self,
+                self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 20, "known": 19}),
+                422,
+                "validation_failed",
+            )
+            self.assertEqual(
+                self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 20, "known": 20}).status,
+                200,
+            )
+            self.assertEqual(
+                self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 20, "known": 25}).status,
+                200,
+            )
+        elif s3_file:
+            doc3 = json.loads(pathlib.Path(s3_file).read_text(encoding="utf-8"))
+            self.assertEqual(self.client.import_state(doc3).status, 204)
+
     def test_concurrent_mutations_and_populated_parallel_probe(self) -> None:
         base_url = get_base_url()
 
@@ -797,6 +1057,12 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
             f"{base_url}/exposures?as_of=5",
             "--extra-url",
             f"{base_url}/summary?as_of=5",
+            "--extra-url",
+            f"{base_url}/exposures?as_of=10&known=15",
+            "--extra-url",
+            f"{base_url}/summary?as_of=10&known=16",
+            "--extra-url",
+            f"{base_url}/exposures?as_of=10&known=17",
             "--extra-url",
             f"{base_url}/deployments/d-000?as_of=5",
             "--extra-url",
@@ -916,7 +1182,7 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         self.assertEqual(r_plan_19.status, 201, r_plan_19.text)
         self.assertNotIn("d-000", {u["deployment_id"] for u in r_plan_19.json()["plan"]["upgrades"]})
 
-        # Verify Stage 3 via & as_of historical state survived abrupt SIGKILL restart
+        # Verify Stage 3 via & as_of historical state AND Stage 4 amendments/acceptances/late-scans/known survived abrupt SIGKILL restart
         sum_as_of_5 = self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 5})
         sum_as_of_6 = self.client.request("GET", "/summary", token="tok-ops", query={"as_of": 6})
         self.assertEqual(sum_as_of_5.status, 200)
@@ -931,3 +1197,20 @@ class TestIdempotencyTransferConcurrencyRestart(unittest.TestCase):
         exps_as_of_3 = self.client.request("GET", "/exposures", token="tok-ops", query={"as_of": 3}).json()["exposures"]
         self.assertTrue(exps_as_of_3)
         self.assertTrue(any(e["via"] for e in exps_as_of_3))
+        # Stage 4 seeded amendment, withdrawal, late exploit, acceptance, and bitemporal known survived SIGKILL
+        adv1 = self.client.request("GET", "/advisories/ADV-001", token="tok-ops").json()["advisory"]
+        self.assertEqual(adv1["amended_day"], 16)
+        self.assertEqual(adv1["severity"], 95)
+        adv2 = self.client.request("GET", "/advisories/ADV-002", token="tok-ops").json()["advisory"]
+        self.assertEqual(adv2["withdrawn_day"], 16)
+        adv3 = self.client.request("GET", "/advisories/ADV-003", token="tok-ops").json()["advisory"]
+        self.assertEqual(adv3["exploited_day"], 10)
+        # Bitemporal known: late scan on d-010 (day=8) accepted on day 17 is visible at known=17, excluded at known=16
+        d10_k16 = self.client.request(
+            "GET", "/exposures", token="tok-ops", query={"deployment_id": "d-010", "as_of": 10, "known": 16}
+        ).json()["exposures"]
+        d10_k17 = self.client.request(
+            "GET", "/exposures", token="tok-ops", query={"deployment_id": "d-010", "as_of": 10, "known": 17}
+        ).json()["exposures"]
+        self.assertTrue(d10_k16)
+        self.assertEqual(d10_k17, [])

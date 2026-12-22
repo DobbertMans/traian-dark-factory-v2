@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper script to populate realistic, non-trivial Stage 3 multi-ecosystem state via HTTP API."""
+"""Helper script to populate realistic, non-trivial Stage 4 multi-ecosystem state via HTTP API."""
 from __future__ import annotations
 
 import argparse
@@ -187,9 +187,69 @@ def seed_populated_state(base_url: str) -> None:
     if r_plan.status != 201:
         raise RuntimeError(f"plan failed: {r_plan.status} {r_plan.text}")
 
+    # Stage 4 features on day 16-17: amendment, withdrawal, late since exploit, acceptance, and late scan
+    r_amend = client.request(
+        "POST",
+        "/advisories/ADV-001/amendments",
+        token="tok-feed",
+        idempotency_key=new_key("seed-amend"),
+        json_body={"day": 16, "severity": 95},
+    )
+    if r_amend.status != 200:
+        raise RuntimeError(f"amend failed: {r_amend.status} {r_amend.text}")
+
+    r_withdraw = client.request(
+        "POST",
+        "/advisories/ADV-002/withdrawal",
+        token="tok-feed",
+        idempotency_key=new_key("seed-withdraw"),
+        json_body={"day": 16},
+    )
+    if r_withdraw.status != 200:
+        raise RuntimeError(f"withdraw failed: {r_withdraw.status} {r_withdraw.text}")
+
+    r_late_exp = client.request(
+        "POST",
+        "/advisories/ADV-003/exploited",
+        token="tok-feed",
+        idempotency_key=new_key("seed-late-exp"),
+        json_body={"day": 17, "since": 10},
+    )
+    if r_late_exp.status != 200:
+        raise RuntimeError(f"late exploited failed: {r_late_exp.status} {r_late_exp.text}")
+
+    # Accept an open exposure on d-001 (query first exposure on d-001)
+    exps_d1 = client.request("GET", "/exposures", token="tok-ops", query={"deployment_id": "d-001"}).json()["exposures"]
+    if exps_d1:
+        r_acc = client.request(
+            "POST",
+            "/acceptances",
+            token="tok-ops",
+            idempotency_key=new_key("seed-acc"),
+            json_body={
+                "deployment_id": "d-001",
+                "advisory_id": exps_d1[0]["advisory_id"],
+                "until": 40,
+                "day": 17,
+            },
+        )
+        if r_acc.status != 201:
+            raise RuntimeError(f"acceptance failed: {r_acc.status} {r_acc.text}")
+
+    # Late scan on d-010 dated day 8 (within 14 days of highest_accepted_day=17)
+    r_late_scan = client.request(
+        "POST",
+        "/deployments/d-010/scans",
+        token="tok-scanner",
+        idempotency_key=new_key("seed-late-scan"),
+        json_body={"day": 8, "packages": []},
+    )
+    if r_late_scan.status != 200:
+        raise RuntimeError(f"late scan failed: {r_late_scan.status} {r_late_scan.text}")
+
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Seed populated Stage 3 state.")
+    parser = argparse.ArgumentParser(description="Seed populated Stage 4 state.")
     parser.add_argument("--base-url", required=True)
     args = parser.parse_args()
     seed_populated_state(args.base_url)
